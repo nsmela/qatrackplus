@@ -76,11 +76,21 @@ list per day, in the order they will be performed. Each row shows the day
 number, the test list's name and slug, and how many tests it has. Click a test
 list's name to open it in a new tab.
 
+.. figure:: images/test_list_cycle_days.png
+   :alt: The Test Lists in This Cycle card, with two days
+
+   A two day cycle: Day 1 is Daily Linac QC and Day 2 is Weekly Output
+
 To add a day, click **Add Test List** at the top of the card. A dialogue opens
 where you can type part of a test list's name or slug to search for it, or pick
 it from the list. A test list that is already in the cycle is marked
 **Already in this cycle** and can't be added a second time. Click **Add** beside the one you want and it becomes
 the last day of the cycle. Repeat this until you have added every day.
+
+.. figure:: images/test_list_cycle_add.png
+   :alt: The Add Test List to Cycle dialogue
+
+   Searching for a test list to add to the cycle
 
 To change the order of the days, drag a row by its handle (the three lines at
 the left of the row) to where you want it. The day numbers update as you drag.

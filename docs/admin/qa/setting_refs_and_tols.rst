@@ -148,13 +148,13 @@ It is possible to copy references and tolerances from one unit to
 another. This is quite handy when you have the same test list assigned
 to multiple units with the same reference values set.
 
-From the main admin page click on the ``Copy References & Tolerances``
-link in the QC section.
+Open the ``Set References & Tolerances`` page and click the
+``Copy References & Tolerances`` button at the top right of the page.
 
 .. figure:: images/setting_refs_and_tols/copy_ref_tols.png
-   :alt: Copy ref tols link
+   :alt: Copy ref tols button
 
-   Copy ref tols link
+   Copy ref tols button
 
 On the next page, choose the source unit and test list (cycle) and the
 destination unit and click ``Preview``.
