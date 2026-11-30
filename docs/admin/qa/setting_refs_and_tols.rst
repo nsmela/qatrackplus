@@ -35,6 +35,18 @@ last changed and who changed them.
 
    Reference and tolerance example
 
+You can also set a reference and tolerance without leaving the list. Click the
+pencil at the end of a row to open the same **Reference and Tolerance**
+dialogue the Test List Builder uses. Change the reference or pick a tolerance
+(or click **New Tolerance** to create one), add a comment if you like, then
+save. The row updates in place, and the change is recorded in the test's
+history just as if you had saved it from its own page.
+
+Where the list shows **Not set** in bold with a warning sign, the missing
+reference or tolerance is what makes the test show "No Tol Set" when QC is
+performed. **Not used** means that type of test never uses one, so there is
+nothing to set.
+
 Numerical References & Tolerances
 ---------------------------------
 
@@ -96,11 +108,33 @@ to set:
 
    Setting multiple references & Tolerance
 
-then select ``Set multiple references and tolerances`` from the
-``Actions`` dropdown list at the top and click ``Go``.
+then select ``Set references and tolerances for selected tests`` from the
+``Action`` dropdown list at the top and click ``Go``.
 
-On the next page set the desired reference & tolerance value then click
-``Set tolerances and references``.
+The tests you select must all be of one kind, so that one tolerance suits
+them all: all numerical, all Boolean (Yes/No), or all text and multiple
+choice. Upload and date tests don't use references or tolerances, so leave
+them out. If your selection mixes kinds, you'll be sent back to the list with
+a message explaining why.
+
+On the next page choose the tolerance and reference to give every selected
+test, add a comment saying why you're making the change (it is saved in each
+test's reference & tolerance history), then click
+``Set References & Tolerances``.
+
+* Leave the tolerance on ``Keep each test's current tolerance`` to change only
+  the reference, or choose ``No tolerance (clear it)`` to remove it.
+* Leave the reference blank to keep each test's own reference and change only
+  the tolerance. Boolean tests offer ``Yes`` or ``No`` instead, and text and
+  multiple choice tests have no reference at all.
+* Only the tolerances that suit the selected tests are offered: wraparound
+  tests, for example, can only use absolute tolerances.
+
+Every selected test is checked against the same rules as the single-test page
+before anything is saved. If even one test can't take the new values (a
+percent tolerance on a test with no reference, for example), nothing is saved
+and that test is marked in the table with the reason, so you can fix your
+choice or your selection and try again.
 
 .. figure:: images/setting_refs_and_tols/set_multiple_value.png
    :alt: Setting multiple references & Tolerance
@@ -114,24 +148,26 @@ It is possible to copy references and tolerances from one unit to
 another. This is quite handy when you have the same test list assigned
 to multiple units with the same reference values set.
 
-From the main admin page click on the ``Copy References & Tolerances``
-link in the QC section.
+Open the ``Set References & Tolerances`` page and click the
+``Copy References & Tolerances`` button at the top right of the page.
 
 .. figure:: images/setting_refs_and_tols/copy_ref_tols.png
-   :alt: Copy ref tols link
+   :alt: Copy ref tols button
 
-   Copy ref tols link
+   Copy ref tols button
 
 On the next page, choose the source unit and test list (cycle) and the
-destination unit and click ``Copy references and tolerances``.
+destination unit and click ``Preview``.
 
 .. figure:: images/setting_refs_and_tols/copy_ref_tols_choose.png
    :alt: Copy ref tols select
 
    Copy ref tols select
 
-Finally, you will be asked to review and confirm before the new
-references are set.
+Finally, you will see every reference and tolerance that will change, before
+anything is copied. Click ``Copy References & Tolerances`` to copy them,
+``Change Selection`` to go back and pick different units or test lists, or
+``Cancel`` to leave without copying anything.
 
 .. figure:: images/setting_refs_and_tols/copy_ref_tols_confirm.png
    :alt: Copy ref tols confirm

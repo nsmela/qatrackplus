@@ -1,6 +1,10 @@
+import copy
+import datetime
 import json
+import math
 import re
 
+from dateutil import rrule as dateutil_rrule
 from django import VERSION, forms
 from django.apps import apps
 from django.conf import settings
@@ -33,6 +37,7 @@ from django.utils.safestring import mark_safe
 from django.utils.text import Truncator, slugify
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
+from django.utils.translation import ngettext
 from django_mptt_admin.admin import DjangoMpttAdmin
 from dynamic_raw_id.admin import DynamicRawIDMixin
 from dynamic_raw_id.widgets import DynamicRawIDWidget
@@ -56,7 +61,32 @@ from qatrack.units.models import Site, Unit
 admin.site.disable_action("delete_selected")
 
 
-class CategoryAdmin(DjangoMpttAdmin):
+class QCAdminDesignMixin:
+    """Shared look for the QC admin pages (admin/qa/change_form.html and change_list.html).
+
+    The templates themselves are picked up by Django's admin/<app>/ lookup; this mixin
+    makes every list filter start collapsed (admin/qa/shared/filter.html) and carries
+    the optional card settings read by qatrack/qa/templatetags/qc_admin.py:
+    qc_fieldset_icons, qc_wide_fields and qc_inline_icons.
+    """
+
+    qc_fieldset_icons = {}
+    qc_wide_fields = ()
+    qc_inline_icons = {}
+
+    def get_changelist_instance(self, request):
+        cl = super().get_changelist_instance(request)
+        for spec in cl.filter_specs:
+            if spec.template == "admin/filter.html":
+                spec.template = "admin/qa/shared/filter.html"
+        return cl
+
+
+# How many tests the Category page's Used In card lists before pointing to the Test list.
+CATEGORY_USED_IN_LIMIT = 20
+
+
+class CategoryAdmin(QCAdminDesignMixin, DjangoMpttAdmin):
     """QC categories admin"""
     prepopulated_fields = {
         'slug': ('name',)
@@ -65,12 +95,48 @@ class CategoryAdmin(DjangoMpttAdmin):
         "name",
         "get_description",
     )
+    # One Details card, parent first (admin/qa/category/change_form.html adds Used In).
+    fields = ("parent", "name", "slug", "description")
+    qc_wide_fields = ("parent",)
+    # django-mptt-admin's tree and grid lists, with the QC title row on top.
+    change_tree_template = "admin/qa/category/change_list.html"
+    change_list_template = "admin/qa/category/grid_view.html"
 
+    @admin.display(description=_l("Description"))
     def get_description(self, obj):
         """Just used to disable ordering by description"""
         return obj.description if obj else ""
 
-    get_description.short_name = _l("Description")
+    def render_change_form(self, request, context, add=False, change=False, form_url='', obj=None):
+        """Context for the Used In card: the tests filed under this category."""
+        context["qcc_tests"] = []
+        context["qcc_test_count"] = 0
+        if obj is not None and obj.pk:
+            tests = obj.test_set.order_by("name")
+            context["qcc_test_count"] = tests.count()
+            context["qcc_tests"] = list(tests[:CATEGORY_USED_IN_LIMIT])
+            context["qcc_tests_more"] = context["qcc_test_count"] - len(context["qcc_tests"])
+            context["qcc_child_count"] = obj.get_children().count()
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
+
+
+def parse_reference_number(value):
+    """The reference typed for a numerical test, as a finite float.
+
+    Raises forms.ValidationError for anything else ("abc", "1,5", "nan", "inf"):
+    Reference.value is a FloatField, so saving text there would fail with a
+    server error, and an infinite or NaN reference would make every result fail.
+    """
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        number = None
+    if number is None or not math.isfinite(number):
+        raise forms.ValidationError(
+            _("Enter the reference as a number, using a point for decimals (for example 1.5)."),
+            code="invalid_reference",
+        )
+    return number
 
 
 class UnitTestInfoForm(forms.ModelForm):
@@ -163,6 +229,16 @@ class UnitTestInfoForm(forms.ModelForm):
             # left as it was: save() keeps the current reference, so check that one
             reference_value = self._kept_reference_value()
         tolerance = cleaned_data.get("tolerance")
+
+        test = self.instance.test
+        numerical = not (test.type == models.BOOLEAN or test.is_string_type())
+        if numerical and self._reference_value_changed() and reference_value not in (None, ""):
+            try:
+                parse_reference_number(reference_value)
+            except forms.ValidationError as e:
+                # the checks below would only repeat this in other words
+                self.add_error('reference_value', e)
+                return cleaned_data
 
         # Validate percent tolerance requires numerical reference
         if tolerance and tolerance.type == models.PERCENT:
@@ -363,21 +439,125 @@ def test_type(obj):
             return display
 
 
+# What the Set References & Tolerances action can give several tests at once. Every
+# selected test must be of one kind, so one tolerance and one reference suit them all.
+SET_MULTIPLE_BOOLEAN = "boolean"
+SET_MULTIPLE_STRING = "string"
+SET_MULTIPLE_NUMERICAL = "numerical"
+
+
+def set_multiple_kind(test):
+    """The set-multiple kind of a test, or None for one that never uses limits."""
+    if test.type in NO_LIMIT_TEST_TYPES:
+        return None
+    if test.is_boolean():
+        return SET_MULTIPLE_BOOLEAN
+    if test.is_string_type():
+        return SET_MULTIPLE_STRING
+    return SET_MULTIPLE_NUMERICAL
+
+
+def set_multiple_tolerance_types(test):
+    """Tolerance types UnitTestInfoForm accepts for this test (see its __init__)."""
+    if test.is_boolean():
+        return {models.BOOLEAN}
+    if test.is_string_type():
+        return {models.MULTIPLE_CHOICE}
+    if test.type == models.WRAPAROUND:
+        return {models.ABSOLUTE}
+    return {models.ABSOLUTE, models.PERCENT}
+
+
 class SetMultipleReferencesAndTolerancesForm(forms.Form):
-    _selected_action = forms.CharField(widget=forms.MultipleHiddenInput)
-    contenttype = forms.CharField(widget=forms.HiddenInput, required=False)
-    tolerance = forms.ModelChoiceField(
-        queryset=models.Tolerance.objects.all(),
+    """The Set References & Tolerances action's page: one reference, tolerance and
+    comment for every selected test. Blank keeps each test's current value; "No
+    tolerance" clears it. Each test is then validated and saved with
+    UnitTestInfoForm, the form the single-test page uses (see
+    UnitTestInfoAdmin.set_multiple_references_and_tolerances).
+    """
+
+    KEEP = ""
+    CLEAR = "none"
+
+    tolerance = forms.ChoiceField(label=_l("Tolerance"), required=False)
+    reference = forms.CharField(
+        label=_l("Reference"),
         required=False,
-        empty_label=_("No Tolerance Set"),
+        help_text=_l("Leave this blank to keep each test's current reference."),
     )
-    reference = forms.FloatField(required=False)
     comment = forms.CharField(
         label=_l("Comment"),
-        widget=forms.Textarea,
+        widget=forms.Textarea(attrs={"rows": 3}),
         required=False,
-        help_text=_("Include an optional comment about why these references/tolerances are being updated")
+        help_text=_l("Why are you changing these? Saved with each test's history."),
     )
+
+    def __init__(self, *args, kind=None, tolerance_types=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.kind = kind
+        tolerances = models.Tolerance.objects.filter(type__in=tolerance_types).order_by("type", "pk")
+        self.tolerances = {str(t.pk): t for t in tolerances}
+        self.fields["tolerance"].choices = [
+            (self.KEEP, _("Keep each test's current tolerance")),
+            (self.CLEAR, _("No tolerance (clear it)")),
+        ] + [(pk, tol.plain_display()) for pk, tol in self.tolerances.items()]
+        if kind == SET_MULTIPLE_BOOLEAN:
+            self.fields["reference"] = forms.ChoiceField(
+                label=_("Reference"),
+                required=False,
+                choices=[(self.KEEP, _("Keep each test's current reference")), ("0", _("No")), ("1", _("Yes"))],
+            )
+        elif kind == SET_MULTIPLE_STRING:
+            # string tests are judged by their tolerance's choices alone
+            del self.fields["reference"]
+
+    def clean_reference(self):
+        value = self.cleaned_data.get("reference")
+        value = "" if value is None else str(value).strip()
+        # (Boolean tests: the select only allows "", "0" and "1", so nothing to do.)
+        if self.kind == SET_MULTIPLE_NUMERICAL and value:
+            # once here, rather than once per selected test
+            parse_reference_number(value)
+        return value
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.errors:
+            # a field already says what's wrong (e.g. a reference that isn't a
+            # number, which leaves "reference" out of cleaned_data); don't add a
+            # banner claiming both were left blank
+            return cleaned
+        if cleaned.get("tolerance", self.KEEP) == self.KEEP and not cleaned.get("reference"):
+            if self.kind == SET_MULTIPLE_STRING:
+                # these tests have no reference field
+                raise forms.ValidationError(_("Choose a tolerance: leaving it as it is would change nothing."))
+            raise forms.ValidationError(
+                _("Choose a tolerance or enter a reference: leaving both as they are would change nothing.")
+            )
+        return cleaned
+
+    def unit_test_info_data(self, uti):
+        """The data UnitTestInfoForm gets for one selected test."""
+        tolerance = self.cleaned_data["tolerance"]
+        if tolerance == self.KEEP:
+            tolerance = uti.tolerance_id or ""
+        elif tolerance == self.CLEAR:
+            tolerance = ""
+        return {
+            "tolerance": tolerance,
+            "reference_value": self.cleaned_data.get("reference", ""),
+            "comment": self.cleaned_data.get("comment", ""),
+        }
+
+
+class SetMultipleUnitTestInfoForm(UnitTestInfoForm):
+    """UnitTestInfoForm for one test of the Set References & Tolerances action: the
+    same tolerance filtering, validation and Reference creation, for just the
+    tolerance and reference."""
+
+    class Meta:
+        model = models.UnitTestInfo
+        fields = ["tolerance"]
 
 
 # see http://stackoverflow.com/questions/851636/default-filter-in-django-admin
@@ -416,28 +596,77 @@ class ActiveUnitTestInfoFilter(admin.SimpleListFilter):
         return qs
 
 
-class UnitTestInfoAdmin(BaseQATrackAdmin):
+def unit_test_info_missing_html(uti, part):
+    """What the Unit Test Info pages show for a reference (``part="reference"``) or
+    tolerance that isn't set.
+
+    Uses the Test List builder's rule (machine_limit_usage, which mirrors
+    TestInstance.calculate_pass_fail): "Not set" is highlighted only when this test
+    type needs the value, because then its results on Perform QC show No Tol Set.
+    A type that never uses it says "Not used"; an optional one (a Boolean test's
+    tolerance) is a plain "Not set".
+    """
+    usage = machine_limit_usage(uti.test)
+    use = usage[part]
+    if use == "unused":
+        if usage["uses_limits"]:
+            why = _("This test type doesn't use a reference: its results are judged by the tolerance alone.")
+        else:
+            why = _("Limits don't apply to this test type: its results never pass or fail.")
+        return format_html('<span class="qcr-unused" title="{}">{}</span>', why, _("Not used"))
+    if use == "required":
+        title = _("No limits set: results on %(unit)s will show No Tol Set") % {"unit": uti.unit.name}
+        return format_html(
+            '<span class="qcr-missing" title="{}"><i class="fa fa-exclamation-circle" aria-hidden="true"></i>{}'
+            '<span class="tl-visually-hidden">: {}</span></span>',
+            title, _("Not set"), title,
+        )
+    return format_html('<span class="qcr-none">{}</span>', _("Not set"))
+
+
+def unit_test_info_reference_html(uti):
+    """The reference as the Unit Test Info list and Details card show it (HTML):
+    Yes/No for Boolean tests, "Not set" / "Not used" when there's none."""
+    if uti.reference is None:
+        return unit_test_info_missing_html(uti, "reference")
+    return escape(uti.reference.value_display(uti.test))
+
+
+def unit_test_info_tolerance_html(uti):
+    """The tolerance as the Unit Test Info list and Details card show it: its stored
+    name (as before), with the plain-language reading as a tooltip."""
+    if uti.tolerance_id is None:
+        return unit_test_info_missing_html(uti, "tolerance")
+    return format_html('<span title="{}">{}</span>', uti.tolerance.plain_display_title(), uti.tolerance)
+
+
+class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     """Admin interface for UnitTestInfo model"""
 
     change_list_template = "admin/qa/unittestinfo/change_list.html"
     form = UnitTestInfoForm
+    actions = ["set_multiple_references_and_tolerances"]
 
+    # admin/qa/unittestinfo/change_form.html draws these as three cards: Details (a
+    # read-only description list of what's set now), Reference & Tolerance (the
+    # form) and History.
     fieldsets = (
         (None, {
             'fields': (
                 'unit',
                 'test',
                 'reference_display',
-                'tolerance',
+                'tolerance_display',
             )
         }),
         (
-            _('Reference Value'), {
+            _('Reference & Tolerance'), {
                 'fields': (
                     'test_type',
-                    'reference_value',
                     'reference_set_by',
                     'reference_set',
+                    'reference_value',
+                    'tolerance',
                     'comment',
                 ),
             }
@@ -447,13 +676,13 @@ class UnitTestInfoAdmin(BaseQATrackAdmin):
         }),
     )
 
-    list_display = [test_name, "unit", test_type, "reference_display", "tolerance"]
+    list_display = [test_name, "unit", test_type, "reference_display", "tolerance_display"]
     list_filter = [
         ActiveUnitTestInfoFilter, "unit__site", "unit", "test__category", "test__testlistmembership__test_list"
     ]
     # "reference" stays read-only (so the form never edits it) though the page
     # shows reference_display, which reads Yes/No for Boolean tests.
-    readonly_fields = ("reference", "reference_display", "test", "unit", "history")
+    readonly_fields = ("reference", "reference_display", "tolerance_display", "test", "unit", "history")
     search_fields = ("test__name", "test__display_name", "test__slug", "unit__name")
 
     def get_fields(self, request, obj=None):
@@ -467,6 +696,12 @@ class UnitTestInfoAdmin(BaseQATrackAdmin):
             fields = kwargs.pop('fields')
         else:
             fields = flatten_fieldsets(self.get_fieldsets(request, obj))
+        if obj is not None and not self.has_change_permission(request, obj):
+            # View-only: Django would leave every field out of the form, but
+            # UnitTestInfoForm needs its tolerance field to set up (without it the
+            # page fails to load). Build the whole form: Django still shows every
+            # field read-only and refuses to save it.
+            kwargs['change'] = False
         FormClass = super().get_form(request, obj, fields=fields, **kwargs)
 
         class FormWithRequest(FormClass):
@@ -482,11 +717,49 @@ class UnitTestInfoAdmin(BaseQATrackAdmin):
         """The reference as the list column and the read-only field show it.
 
         Used in place of the plain str(reference) so Boolean tests read Yes/No
-        even for older references stored with the numerical type.
+        even for older references stored with the numerical type. An empty one
+        says "Not set" (highlighted when it causes No Tol Set) or "Not used".
         """
-        if obj is None or obj.reference is None:
+        if obj is None:
             return None
-        return obj.reference.value_display(obj.test)
+        return unit_test_info_reference_html(obj)
+
+    @admin.display(description=_l("Tolerance"), ordering="tolerance")
+    def tolerance_display(self, obj):
+        """The tolerance's name, or "Not set" / "Not used" like reference_display."""
+        if obj is None:
+            return None
+        return unit_test_info_tolerance_html(obj)
+
+    @admin.display(description=_l("Set"))
+    def set_ref_tol(self, obj):
+        """A pencil that opens the Test List builder's Reference and Tolerance dialog
+        (testlist_machine_ref_tol) for this row. Only listed for users who may change
+        references and tolerances (get_list_display); nothing for test types that
+        never use limits, as in the builder."""
+        if not machine_limit_usage(obj.test)["uses_limits"]:
+            return ""
+        label = _("Set reference and tolerance for %(test)s on %(unit)s") % {
+            "test": obj.test.name, "unit": obj.unit.name,
+        }
+        return format_html(
+            '<button type="button" class="qcr-reftol-btn" aria-haspopup="dialog" data-uti-id="{}"'
+            ' data-reftol-url="{}" title="{}" aria-label="{}"><i class="fa fa-pencil" aria-hidden="true"></i></button>',
+            obj.pk, reverse("admin:qa_testlist_machine_ref_tol", args=[obj.pk]), label, label,
+        )
+
+    def get_list_display(self, request):
+        list_display = list(super().get_list_display(request))
+        if self.has_change_permission(request):
+            list_display.append("set_ref_tol")
+        return list_display
+
+    def change_view(self, request, object_id, form_url='', extra_context=None):
+        extra_context = extra_context or {}
+        extra_context['qcr_history_count'] = models.UnitTestInfoChange.objects.filter(
+            unit_test_info_id=object_id,
+        ).count() if str(object_id).isdigit() else 0
+        return super().change_view(request, object_id, form_url, extra_context=extra_context)
 
     @admin.display(description=_("Reference & Tolerance History"))
     def history(self, obj):
@@ -552,109 +825,93 @@ class UnitTestInfoAdmin(BaseQATrackAdmin):
             form.changed_data,
         )
 
-    @admin.action(description=_("Set references and tolerances for selected tests"))
+    @admin.action(description=_l("Set references and tolerances for selected tests"), permissions=["change"])
     def set_multiple_references_and_tolerances(self, request, queryset):
-        """Set references and tolerances for multiple UnitTestInfo objects"""
-        if request.POST.get('post') == 'yes':
-            tolerance_id = request.POST.get('tolerance')
-            reference_value = request.POST.get('reference')
+        """Give the selected tests one reference and/or tolerance, with one comment.
 
-            if tolerance_id:
-                try:
-                    tolerance = models.Tolerance.objects.get(pk=tolerance_id)
-                except models.Tolerance.DoesNotExist:
-                    self.message_user(request, _("Invalid tolerance selected"), level=messages.ERROR)
-                    return None
-            else:
-                tolerance = None
+        Every selected test is validated with UnitTestInfoForm (the single-test
+        page's rules) before anything is saved; then all of them are saved in one
+        transaction, each with a history entry. If any test fails, nothing is saved
+        and the page shows why. The tests must all be of one kind (numerical,
+        Boolean or string), so one tolerance can suit them all.
+        """
+        def selected():
+            return list(
+                queryset.select_related("unit", "test", "reference", "tolerance").order_by("unit__name", "test__name")
+            )
 
-            # Check if all tests are of the same type
-            test_types = set(uti.test.type for uti in queryset)
-            if len(test_types) > 1:
-                self.message_user(
-                    request,
-                    _("Cannot set the same reference value for tests of different types"),
-                    level=messages.ERROR
-                )
-                return None
-
-            test_type = test_types.pop() if test_types else None
-
-            # Check for incompatible tolerance/test type combinations
-            if test_type and tolerance:
-                incompatible = False
-
-                # Boolean tests can only use boolean tolerances
-                if test_type == models.BOOLEAN and tolerance.type != models.BOOLEAN:
-                    incompatible = True
-                # Multiple choice tests can only use multiple choice tolerances
-                elif test_type == models.MULTIPLE_CHOICE and tolerance.type != models.MULTIPLE_CHOICE:
-                    incompatible = True
-                # Boolean/MC tolerances can only be used with their respective test types
-                elif tolerance.type == models.BOOLEAN and test_type != models.BOOLEAN:
-                    incompatible = True
-                elif tolerance.type == models.MULTIPLE_CHOICE and test_type != models.MULTIPLE_CHOICE:
-                    incompatible = True
-
-                if incompatible:
-                    self.message_user(
-                        request, _("The selected tolerance is not compatible with the test type"), level=messages.ERROR
-                    )
-                    return None
-
-            for uti in queryset:
-                changed = False
-
-                if tolerance:
-                    uti.tolerance = tolerance
-                    changed = True
-
-                if reference_value:
-                    if uti.test.type == models.BOOLEAN:
-                        try:
-                            value = bool(int(reference_value))
-                        except (ValueError, TypeError):
-                            self.message_user(request, _("Invalid boolean value"), level=messages.ERROR)
-                            return None
-                    elif uti.test.type == models.MULTIPLE_CHOICE:
-                        if not uti.test.choices or reference_value not in uti.test.choices.split(","):
-                            self.message_user(
-                                request, _("Invalid choice for multiple choice test"), level=messages.ERROR
-                            )
-                            return None
-                        value = reference_value
-                    else:
-                        try:
-                            # For numerical tests, convert to float since the test expects float values
-                            value = float(reference_value)
-                        except (ValueError, TypeError):
-                            self.message_user(request, _("Invalid numerical value"), level=messages.ERROR)
-                            return None
-
-                    ref = models.Reference(
-                        value=value,
-                        name=str(value),
-                        type=models.BOOLEAN if uti.test.type == models.BOOLEAN else models.NUMERICAL,
-                        created_by=request.user,
-                        modified_by=request.user,
-                    )
-                    ref.save()
-                    uti.reference = ref
-                    changed = True
-
-                if changed:
-                    uti.save()
-
-            self.message_user(request, _("Successfully updated references and tolerances"))
+        utis = selected()
+        kinds = {set_multiple_kind(uti.test) for uti in utis}
+        if None in kinds:
+            self.message_user(
+                request,
+                _("Upload and date tests don't use references or tolerances. Leave them out of your selection."),
+                level=messages.ERROR,
+            )
             return None
+        if len(kinds) > 1:
+            self.message_user(
+                request,
+                _(
+                    "Choose tests of one kind: all numerical, all Boolean (Yes/No) or all text and multiple "
+                    "choice. They can't share a tolerance otherwise."
+                ),
+                level=messages.ERROR,
+            )
+            return None
+        kind = kinds.pop() if kinds else None
+        tolerance_types = set.intersection(*(set_multiple_tolerance_types(uti.test) for uti in utis)) if utis else set()
 
+        form_kwargs = {"kind": kind, "tolerance_types": tolerance_types}
+        test_errors = []
+        if request.POST.get("post") == "yes":
+            form = SetMultipleReferencesAndTolerancesForm(request.POST, **form_kwargs)
+            if form.is_valid():
+                # the values before validation: validating puts the new tolerance on each instance
+                old = {uti.pk: (uti.reference, uti.tolerance) for uti in utis}
+                uti_forms = [
+                    (uti, SetMultipleUnitTestInfoForm(
+                        form.unit_test_info_data(uti), instance=uti, initial={"modified_by": request.user},
+                    ))
+                    for uti in utis
+                ]
+                for uti, uti_form in uti_forms:
+                    if not uti_form.is_valid():
+                        errors = [str(e) for field_errors in uti_form.errors.values() for e in field_errors]
+                        test_errors.append({"uti": uti, "errors": errors})
+                if not test_errors:
+                    with transaction.atomic():
+                        for uti, uti_form in uti_forms:
+                            saved = uti_form.save()
+                            old_reference, old_tolerance = old[uti.pk]
+                            record_unit_test_info_change(
+                                saved, old_reference, old_tolerance, form.cleaned_data.get("comment"), request.user,
+                                uti_form.changed_data,
+                            )
+                    self.message_user(request, ngettext(
+                        "Set the reference and tolerance for %(count)d test.",
+                        "Set the reference and tolerance for %(count)d tests.",
+                        len(utis),
+                    ) % {"count": len(utis)}, level=messages.SUCCESS)
+                    return None
+                # validating put the refused values on each instance: show what is really saved
+                utis = selected()
+        else:
+            form = SetMultipleReferencesAndTolerancesForm(**form_kwargs)
+
+        errors_by_pk = {entry["uti"].pk: entry["errors"] for entry in test_errors}
         context = {
+            **self.admin_site.each_context(request),
             'title': _("Set references and tolerances"),
-            'queryset': queryset,
+            'queryset': utis,
+            'rows': [{"uti": uti, "errors": errors_by_pk.get(uti.pk, [])} for uti in utis],
             'opts': self.model._meta,
             'action_checkbox_name': helpers.ACTION_CHECKBOX_NAME,
+            'form': form,
+            'kind': kind,
+            'test_errors': test_errors,
         }
-        return TemplateResponse(request, 'admin/qa/unittestinfo/set_multiple.html', context)
+        return TemplateResponse(request, 'admin/qa/unittestinfo/set_multiple_refs_and_tols.html', context)
 
     class Media:
         js = (
@@ -1253,7 +1510,7 @@ class SublistInline(DynamicRawIDMixin, admin.TabularInline):
 class CollapsedTestListFilter(admin.SimpleListFilter):
     """Base for the Test Lists page filters: each one starts collapsed."""
 
-    template = "admin/qa/testlist/filter.html"
+    template = "admin/qa/shared/filter.html"
 
 
 class ActiveTestListFilter(CollapsedTestListFilter):
@@ -1979,11 +2236,17 @@ def testlist_machine_ref_tol(request, uti_id):
                 saved, old_reference, old_tolerance, form.cleaned_data.get("comment"), request.user,
                 form.changed_data,
             )
-            fresh = models.UnitTestInfo.objects.select_related("test", "reference", "tolerance").get(pk=uti.pk)
+            fresh = models.UnitTestInfo.objects.select_related("unit", "test", "reference", "tolerance").get(
+                pk=uti.pk,
+            )
             data = machine_values_display(fresh)
             data.update({
                 "ok": True,
                 "uti_id": fresh.pk,
+                # the Set References & Tolerances list's two cells, so it can redraw the
+                # row without reloading (which a filter or sort might no longer show)
+                "reference_cell_html": str(unit_test_info_reference_html(fresh)),
+                "tolerance_cell_html": str(unit_test_info_tolerance_html(fresh)),
                 "uti_url": reverse("admin:qa_unittestinfo_change", args=[fresh.pk]),
                 "test_id": fresh.test_id,
                 "unit_id": fresh.unit_id,
@@ -2112,7 +2375,7 @@ class TestListAttachmentInline(get_attachment_inline("testlist")):
     extra = 1
 
 
-class TestListAdmin(SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
+class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
 
     change_form_template = "admin/qa/testlist/change_form.html"
 
@@ -2698,7 +2961,7 @@ class TestListMembershipFilter(admin.SimpleListFilter):
         return qs
 
 
-class TestAdmin(SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
+class TestAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
 
     inlines = [get_attachment_inline("test")]
     list_display = ["name", "id", "slug", "category", "type", 'obj_created', 'obj_modified']
@@ -3072,28 +3335,306 @@ class TestListAssignMachineForm(UnitTestCollectionForm):
         self.fields["visible_to"].queryset = self.fields["visible_to"].queryset.order_by("name")
 
 
-class UnitTestCollectionAdmin(BaseQATrackAdmin):
+# The two kinds of tests collection a unit can be assigned (UnitTestCollection.content_type).
+UTC_COLLECTION_MODELS = ("testlist", "testlistcycle")
+UTC_SEARCH_LIMIT = 25
+
+
+def _utc_collection_type(raw_id):
+    """The ContentType with this (posted) id when it is Test List or Test List Cycle, else None."""
+    try:
+        return ContentType.objects.get(pk=int(raw_id), app_label="qa", model__in=UTC_COLLECTION_MODELS)
+    except (ValueError, TypeError, ContentType.DoesNotExist):
+        return None
+
+
+def _utc_collection(raw_type_id, raw_object_id):
+    """``(content type, test list or cycle)`` for posted ids; either may be None when not found."""
+    ct = _utc_collection_type(raw_type_id)
+    if ct is None:
+        return None, None
+    model = ct.model_class()
+    try:
+        return ct, model.objects.get(pk=int(raw_object_id))
+    except (ValueError, TypeError, model.DoesNotExist):
+        return ct, None
+
+
+def _utc_type_label(ct):
+    """"Test List" / "Test List Cycle" for a collection content type."""
+    if ct is None:
+        return ""
+    return _("Test List Cycle") if ct.model == "testlistcycle" else _("Test List")
+
+
+@admin.display(
+    description=_l("Frequency"),
+    ordering="frequency__name",
+)
+def utc_frequency_tag(obj):
+    """The assignment list's Frequency column (freq_name) as a small tag."""
+    css = "utc-tag" if obj.frequency_id else "utc-tag utc-tag-adhoc"
+    return format_html('<span class="{}">{}</span>', css, freq_name(obj))
+
+
+@admin.display(
+    description=_l("Assigned To"),
+    ordering="assigned_to__name",
+)
+def utc_assigned_to_tag(obj):
+    """The assignment list's Assigned To column (assigned_to_name) as a small tag."""
+    name = assigned_to_name(obj)
+    if name is None:
+        return format_html('<span class="utc-tag-none">{}</span>', assigned_to_name.empty_value_display)
+    return format_html('<span class="utc-tag utc-tag-group"><i class="fa fa-users" aria-hidden="true"></i> {}</span>', name)
+
+
+def _utc_search_results(ct, q):
+    """The test lists or cycles of type ``ct`` matching ``q`` (by name or slug), for the picker."""
+    model = ct.model_class()
+    qs = model.objects.all()
+    if q:
+        qs = qs.filter(Q(name__icontains=q) | Q(slug__icontains=q))
+    if model is models.TestList:
+        qs = qs.annotate(
+            utc_n_tests=Count("testlistmembership", distinct=True),
+            utc_n_sublists=Count("children", distinct=True),
+        )
+    else:
+        qs = qs.annotate(utc_n_days=Count("testlistcyclemembership", distinct=True))
+    return list(qs.order_by("name")[:UTC_SEARCH_LIMIT])
+
+
+def _utc_preview_context(user, ct, obj):
+    """Context for the assignment page's contents preview (partials/_preview.html).
+
+    A test list lists its tests in Perform QC order (sublists included); a cycle
+    lists its days with each day's test list.
+    """
+    ctx = {
+        "utc_ct": ct,
+        "utc_obj": obj,
+        "utc_type_label": _utc_type_label(ct),
+        "utc_is_cycle": bool(ct and ct.model == "testlistcycle"),
+        "utc_open_url": None,
+    }
+    if obj is None:
+        return ctx
+    if isinstance(obj, models.TestList):
+        if user.has_perm("qa.change_testlist") or user.has_perm("qa.view_testlist"):
+            ctx["utc_open_url"] = reverse("admin:qa_testlist_change", args=[obj.pk])
+        ctx["utc_tests"] = obj.ordered_tests()
+        ctx["utc_sublists"] = [s.child for s in obj.get_children()]
+    else:
+        if user.has_perm("qa.change_testlistcycle") or user.has_perm("qa.view_testlistcycle"):
+            ctx["utc_open_url"] = reverse("admin:qa_testlistcycle_change", args=[obj.pk])
+        can_open_lists = user.has_perm("qa.change_testlist") or user.has_perm("qa.view_testlist")
+        days = []
+        memberships = list(obj.testlistcyclemembership_set.select_related("test_list").order_by("order"))
+        # one query for every day's test count, counted as the cycle page counts them
+        counted = _cycle_test_lists_with_counts(
+            models.TestList.objects.filter(pk__in={m.test_list_id for m in memberships})
+        )
+        n_tests = {tl.pk: tl.qcy_own_tests + tl.qcy_sublist_tests for tl in counted}
+        for day, membership in enumerate(memberships, start=1):
+            tl = membership.test_list
+            days.append({
+                "day": day,
+                "test_list": tl,
+                "n_tests": n_tests.get(tl.pk, 0),
+                "url": reverse("admin:qa_testlist_change", args=[tl.pk]) if can_open_lists else None,
+            })
+        ctx["utc_days"] = days
+    return ctx
+
+
+class UTCLockedSelect(forms.Select):
+    """The unit select on a saved assignment's page: shown as read-only text.
+
+    The real select is still drawn (so its value is posted and
+    UnitTestCollectionForm's "can't change the unit" check still runs) but tucked
+    in a closed ``<details>``, which only opens to pick a unit for a Save as New
+    copy. Without Save as New it is a hidden input beside the text.
+    """
+
+    def __init__(self, *args, display="", allow_change=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.display = display
+        self.allow_change = allow_change
+
+    def render(self, name, value, attrs=None, renderer=None):
+        shown = format_html('<span class="qc-readonly utc-locked-value">{}</span>', self.display)
+        if not self.allow_change:
+            hidden = forms.HiddenInput().render(name, value, attrs, renderer)
+            return format_html('<div class="utc-locked">{}{}</div>', shown, hidden)
+        select = super().render(name, value, attrs, renderer)
+        return format_html(
+            '<div class="utc-locked">{}<details class="utc-unlock"><summary>{}</summary>{}</details></div>',
+            shown, _("Choose another unit for Save as New"), select,
+        )
+
+
+class UnitTestCollectionAdminForm(UnitTestCollectionForm):
+    """UnitTestCollectionForm with the widgets of the assignment admin page.
+
+    Same fields and validation (the Test List builder's Assign to Machine dialog
+    uses UnitTestCollectionForm too, through TestListAssignMachineForm). Here the
+    content type is a pair of radio buttons ("Test List" / "Test List Cycle") for
+    the htmx object picker, and a saved assignment's unit is shown read-only
+    (UTCLockedSelect), since UnitTestCollectionForm refuses to change it.
+    """
+
+    # Set per request by UnitTestCollectionAdmin.get_form: may this user Save as New?
+    utc_can_save_as_new = False
+
+    class Meta:
+        model = models.UnitTestCollection
+        fields = "__all__"
+        error_messages = {
+            NON_FIELD_ERRORS: {
+                "unique_together": _l(
+                    "This test list or cycle is already assigned to this unit at this frequency. "
+                    "Choose a different unit, frequency or test list."
+                ),
+            },
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        ct = self.fields["content_type"]
+        ct.empty_label = None
+        ct.label_from_instance = _utc_type_label
+        ct.widget = forms.RadioSelect(attrs={"class": "utc-type-radio"})
+        ct.widget.choices = ct.choices
+        ct.widget.is_required = ct.required
+        self.fields["object_id"].widget.attrs["class"] = "utc-object-raw"
+        if self.instance.pk:
+            unit = self.fields["unit"]
+            unit.widget = UTCLockedSelect(
+                choices=unit.choices,
+                display=self.instance.unit.name,
+                allow_change=self.utc_can_save_as_new,
+            )
+
+
+class UnitTestCollectionAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     # readonly_fields = ("unit","frequency",)
     filter_horizontal = ("visible_to",)
     list_display = ['name', site_name, unit_name, freq_name, assigned_to_name, 'get_content_type', "active"]
     list_filter = [SiteFilter, UnitFilter, FrequencyFilter, AssignedToFilter, ActiveFilter]
     search_fields = ['name', "unit__name", "frequency__name"]
-    change_form_template = "admin/treenav/menuitem/change_form.html"
+    change_form_template = "admin/qa/unittestcollection/change_form.html"
+    change_list_template = "admin/qa/unittestcollection/change_list.html"
     list_editable = ["active"]
     save_as = True
-    form = UnitTestCollectionForm
+    form = UnitTestCollectionAdminForm
+
+    # The cards of admin/qa/unittestcollection/change_form.html. "What" (the test
+    # list or cycle) is drawn by the page's own picker card; the others by the
+    # shared QC card. Same fields as before: every editable model field.
+    fieldsets = [
+        (_l("What"), {"fields": ["content_type", "object_id"], "classes": ["utc-what"]}),
+        (_l("Where & When"), {"fields": ["unit", "frequency", "due_date", "auto_schedule", "active"]}),
+        (_l("Who"), {"fields": ["assigned_to", "visible_to"]}),
+    ]
+
+    qc_fieldset_icons = {_l("Where & When"): "fa-calendar", _l("Who"): "fa-users"}
 
     class Media:
+        # The page's styles and JS are inlined (admin/qa/unittestcollection/utc_assets.html)
+        # so they load under DEBUG=False without a collectstatic step.
         js = (
-            'jquery/js/jquery.min.js',
-            "js/jquery-ui.init.js",
-            "js/jquery-ui.min.js",
-            "js/select2.min.js",
+            "htmx/js/htmx.min.js",
         )
 
     def get_queryset(self, *args, **kwargs):
         qs = super().get_queryset(*args, **kwargs)
         return qs.select_related("unit", "unit__site", "frequency", "assigned_to", "content_type")
+
+    def get_list_display(self, request):
+        # Frequency and Assigned To are drawn as small tags. list_display keeps the
+        # plain columns (their ordering and empty values) at the same positions.
+        tags = {freq_name: utc_frequency_tag, assigned_to_name: utc_assigned_to_tag}
+        return [tags.get(col, col) for col in super().get_list_display(request)]
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        if change and obj is not None and not self.has_change_permission(request, obj):
+            # View only: every field is read-only, so the form has none, and
+            # UnitTestCollectionForm.__init__ (which sets up the unit and
+            # frequency fields) can't run without them.
+            kwargs["form"] = forms.ModelForm
+            return super().get_form(request, obj, change=change, **kwargs)
+        form = super().get_form(request, obj, change=change, **kwargs)
+        can_save_as_new = self.save_as and self.has_add_permission(request)
+        return type(form.__name__, (form,), {"utc_can_save_as_new": can_save_as_new})
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        """Context for the What card's picker and the contents preview."""
+        form = context["adminform"].form
+        if form.is_bound:
+            raw_type, raw_obj = form.data.get("content_type"), form.data.get("object_id")
+        elif obj is not None and obj.pk:
+            raw_type, raw_obj = obj.content_type_id, obj.object_id
+        else:
+            raw_type, raw_obj = form.initial.get("content_type"), form.initial.get("object_id")
+        ct, chosen = _utc_collection(raw_type, raw_obj)
+        context.update(_utc_preview_context(request.user, ct, chosen))
+        context["utc_locked"] = bool(change and obj is not None and obj.pk and "content_type" in form.fields)
+        context["utc_can_save_as_new"] = getattr(form, "utc_can_save_as_new", False)
+        if obj is not None and obj.pk:
+            context["utc_saved_type_label"] = _utc_type_label(obj.content_type)
+            context["utc_saved_is_cycle"] = obj.content_type.model == "testlistcycle"
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "search-collections/",
+                self.admin_site.admin_view(self.search_collections_view),
+                name="qa_unittestcollection_search",
+            ),
+            path(
+                "contents-preview/",
+                self.admin_site.admin_view(self.contents_preview_view),
+                name="qa_unittestcollection_preview",
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def search_collections_view(self, request):
+        """htmx: the test lists (or cycles) matching ``q``, for the What card's picker.
+
+        GET ``content_type`` (Test List or Test List Cycle) and ``q``. For users who
+        can add or change assignments.
+        """
+        if not (self.has_add_permission(request) or self.has_change_permission(request)):
+            return HttpResponseForbidden(_("You don't have permission to assign test lists to units."))
+        ct = _utc_collection_type(request.GET.get("content_type"))
+        if ct is None:
+            return HttpResponseBadRequest(_("Choose Test List or Test List Cycle first."))
+        q = (request.GET.get("q") or "").strip()
+        return render(request, "admin/qa/unittestcollection/partials/_search_results.html", {
+            "results": _utc_search_results(ct, q),
+            "query": q,
+            "is_cycle": ct.model == "testlistcycle",
+            "utc_type_label": _utc_type_label(ct),
+            "limit": UTC_SEARCH_LIMIT,
+        })
+
+    def contents_preview_view(self, request):
+        """htmx: the contents preview card's body for ``content_type`` and ``object_id``.
+
+        For anyone who can open an assignment page: view or change, and also add, since
+        the Add page's picker (search_collections_view) is open to add-only users.
+        """
+        if not (self.has_view_or_change_permission(request) or self.has_add_permission(request)):
+            return HttpResponseForbidden(_("You don't have permission to view test list assignments."))
+        ct, chosen = _utc_collection(request.GET.get("content_type"), request.GET.get("object_id"))
+        return render(
+            request,
+            "admin/qa/unittestcollection/partials/_preview.html",
+            _utc_preview_context(request.user, ct, chosen),
+        )
 
     @admin.display(
         description=_l("Content Type"),
@@ -3105,14 +3646,124 @@ class UnitTestCollectionAdmin(BaseQATrackAdmin):
         return _("Unknown")
 
 
-class TestListCycleMembershipInline(DynamicRawIDMixin, admin.TabularInline):
+class TestListCycleMembershipForm(DiscardRemovedNewRowMixin, forms.ModelForm):
+    """One day of a cycle: a row of the "Test Lists in This Cycle" card.
+
+    The card draws each row itself (day, test list, number of tests), so the test
+    list and its order are hidden inputs: the search picker fills in the test list
+    and dragging the rows renumbers the order. They're validated and saved exactly
+    as before. A row added since the page loaded and removed again before saving is
+    simply dropped (DiscardRemovedNewRowMixin).
+    """
+
+    class Meta:
+        model = models.TestListCycleMembership
+        fields = ("test_list", "order")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "test_list" in self.fields:
+            self.fields["test_list"].widget = forms.HiddenInput()
+        if "order" in self.fields:
+            self.fields["order"].widget = forms.HiddenInput(attrs={"class": "qcy-order-input"})
+
+
+class TestListCycleMembershipInline(admin.TabularInline):
+    """The cycle's days, drawn as the "Test Lists in This Cycle" card
+    (admin/qa/testlistcycle/change_form.html) rather than Django's table."""
 
     model = models.TestListCycleMembership
-    dynamic_raw_id_fields = ("test_list",)
+    form = TestListCycleMembershipForm
+    # rows are added one at a time with the card's search picker
+    extra = 0
 
 
-class TestListCycleAdmin(SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
-    """Admin for daily test list cycles"""
+#: How many test list names the Test List Cycles list shows before "and N more"
+CYCLE_SUMMARY_LIST_COUNT = 3
+
+#: How many results the cycle's Add Test List search shows at once
+CYCLE_SEARCH_LIMIT = 25
+
+
+def _cycle_test_lists_with_counts(qs=None):
+    """Test lists annotated with their number of tests, own tests plus their sublists'.
+
+    One query however many lists there are (a test can't be in both a list and its
+    sublist, so adding the two counts doesn't count any test twice).
+    """
+    qs = models.TestList.objects.all() if qs is None else qs
+    return qs.annotate(
+        qcy_own_tests=Count("tests", distinct=True),
+        qcy_sublist_tests=Count("children__child__tests", distinct=True),
+    )
+
+
+def _cycle_test_list_info(test_list):
+    """What a cycle row or search result shows about a test list (annotated as above)."""
+    return {
+        "id": test_list.pk,
+        "name": test_list.name,
+        "slug": test_list.slug,
+        "test_count": test_list.qcy_own_tests + test_list.qcy_sublist_tests,
+        "edit_url": reverse("admin:qa_testlist_change", args=[test_list.pk]),
+    }
+
+
+def _cycle_rows(formset):
+    """The rows of the "Test Lists in This Cycle" card, in day order.
+
+    Each row is ``{"form", "info", "saved", "removed", "day"}``. After a failed save
+    the rows come back the way the user left them: in the posted order, with the
+    posted test lists, and saved rows they removed still removed (hidden, their
+    DELETE box ticked). New rows they removed aren't brought back, and nor are new
+    rows with no test list: the page takes a row's formset index before asking for
+    the row, so an add that failed leaves an empty form behind.
+    """
+    rows = []
+    for index, form in enumerate(formset.forms):
+        if _unsaved_and_deleted(form):
+            continue
+        posted_test_list = form["test_list"].value() if "test_list" in form.fields else None
+        if not form.instance.pk and posted_test_list in (None, ""):
+            continue
+        test_list_pk = _int_param(posted_test_list)
+        if test_list_pk is None:
+            test_list_pk = form.instance.test_list_id
+        order = _int_param(form["order"].value()) if "order" in form.fields else form.instance.order
+        rows.append({
+            "form": form,
+            "test_list_pk": test_list_pk,
+            "saved": bool(form.instance.pk),
+            "removed": form.is_bound and _posted_delete(form.data, form.prefix),
+            "sort_key": (order if order is not None else len(formset.forms) + index, index),
+        })
+    rows.sort(key=lambda row: row["sort_key"])
+
+    test_list_pks = {row["test_list_pk"] for row in rows if row["test_list_pk"]}
+    test_lists = _cycle_test_lists_with_counts().filter(pk__in=test_list_pks) if test_list_pks else []
+    info = {test_list.pk: _cycle_test_list_info(test_list) for test_list in test_lists}
+    day = 0
+    for row in rows:
+        row["info"] = info.get(row["test_list_pk"])
+        if not row["removed"]:
+            day += 1
+            row["day"] = day
+    return rows
+
+
+def _can_view_test_lists(user):
+    return user.has_perm("qa.view_testlist") or user.has_perm("qa.change_testlist")
+
+
+class TestListCycleAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
+    """Admin for daily test list cycles.
+
+    The change page (admin/qa/testlistcycle/change_form.html) shows the cycle's days
+    as a builder-style card: drag to reorder, remove, and add test lists with a
+    search picker (search_test_lists_view and add_row_view). The days still save
+    through the membership inline formset. Styles and JS:
+    admin/qa/testlistcycle/testlistcycle_assets.html.
+    """
     inlines = [TestListCycleMembershipInline, get_attachment_inline("testlistcycle")]
     prepopulated_fields = {
         'slug': ('name',)
@@ -3121,26 +3772,164 @@ class TestListCycleAdmin(SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATra
         "name",
         "slug",
     )
-    list_display = ["name", "all_lists"]
+    list_display = ["name", "day_count", "test_lists_summary", "assignment_count"]
 
     class Media:
+        # The page's own styles and JS are inlined via testlistcycle_assets.html (like
+        # the Test List builder), so they load under DEBUG=False without a collectstatic
+        # step. jQuery UI drags the day rows; ace is the description and JavaScript
+        # editor (admin_description_editor.js); htmx runs the Add Test List search.
         js = (
             'admin/js/jquery.init.js',
             'jquery/js/jquery.min.js',
             "js/jquery-ui.init.js",
             "js/jquery-ui.min.js",
             "js/collapsed_stacked_inlines.js",
-            "js/m2m_drag_admin.js",
             "js/admin_description_editor.js",
             "ace/ace.js",
+            "htmx/js/htmx.min.js",
         )
 
-    def all_lists(self, obj):
-        return ', '.join("%s: %s" % x for x in enumerate(obj.all_lists().values_list("name", flat=True)))
+    @admin.display(description=_l("Days"), ordering="qcy_day_count")
+    def day_count(self, obj):
+        return obj.qcy_day_count
+
+    @admin.display(description=_l("Test Lists"))
+    def test_lists_summary(self, obj):
+        names = [m.test_list.name for m in obj.testlistcyclemembership_set.all()]
+        if not names:
+            return format_html('<span class="qc-empty">{}</span>', _("No test lists yet"))
+        shown = ", ".join(names[:CYCLE_SUMMARY_LIST_COUNT])
+        hidden = len(names) - CYCLE_SUMMARY_LIST_COUNT
+        if hidden > 0:
+            return _("%(names)s and %(count)d more") % {"names": shown, "count": hidden}
+        return shown
+
+    @admin.display(description=_l("Assignments"), ordering="qcy_assignment_count")
+    def assignment_count(self, obj):
+        return obj.qcy_assignment_count
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
-        return qs.prefetch_related("test_lists")
+        memberships = models.TestListCycleMembership.objects.select_related("test_list").order_by("order")
+        return qs.annotate(
+            qcy_day_count=Count("testlistcyclemembership", distinct=True),
+            qcy_assignment_count=Count("utcs", distinct=True),
+        ).prefetch_related(Prefetch("testlistcyclemembership_set", queryset=memberships))
+
+    def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        for inline_admin_formset in context.get("inline_admin_formsets", []):
+            if inline_admin_formset.opts.model is models.TestListCycleMembership:
+                rows = _cycle_rows(inline_admin_formset.formset)
+                context.update({
+                    "qcy_formset": inline_admin_formset,
+                    "qcy_rows": rows,
+                    "qcy_day_count": sum(1 for row in rows if not row["removed"]),
+                    "qcy_editable": (
+                        inline_admin_formset.has_add_permission or inline_admin_formset.has_change_permission
+                    ),
+                    "qcy_can_add_rows": inline_admin_formset.has_add_permission,
+                    "qcy_can_reorder": inline_admin_formset.has_change_permission,
+                    "qcy_can_remove_saved": inline_admin_formset.formset.can_delete,
+                })
+        user = request.user
+        context["qcy_can_view_test_lists"] = _can_view_test_lists(user)
+        context["qcy_can_view_assignments"] = (
+            user.has_perm("qa.view_unittestcollection") or user.has_perm("qa.change_unittestcollection")
+        )
+        if obj is not None and obj.pk:
+            context["qcy_saved_day_count"] = obj.testlistcyclemembership_set.count()
+            context["qcy_used_in"] = list(
+                obj.utcs.select_related("unit", "frequency", "assigned_to").order_by("unit__name", "frequency__name")
+            )
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
+
+    def get_urls(self):
+        urls = super().get_urls()
+        custom_urls = [
+            path(
+                'search-test-lists/',
+                self.admin_site.admin_view(self.search_test_lists_view),
+                name='qa_testlistcycle_search_lists',
+            ),
+            path(
+                'add-row/',
+                self.admin_site.admin_view(self.add_row_view),
+                name='qa_testlistcycle_add_row',
+            ),
+        ]
+        return custom_urls + urls
+
+    def _can_edit_days(self, request):
+        """The picker is for adding or changing a cycle."""
+        return self.has_add_permission(request) or self.has_change_permission(request)
+
+    def search_test_lists_view(self, request):
+        """htmx: the Add Test List dialog's results.
+
+        ``q`` filters by name or slug; ``in_cycle`` (comma separated ids: the lists
+        on the page right now) are listed but can't be picked again.
+        """
+        if not self._can_edit_days(request):
+            return HttpResponseForbidden(_("You don't have permission to change test list cycles."))
+        q = (request.GET.get("q") or "").strip()
+        in_cycle = {_int_param(pk) for pk in (request.GET.get("in_cycle") or "").split(",")}
+        qs = _cycle_test_lists_with_counts()
+        if q:
+            qs = qs.filter(Q(name__icontains=q) | Q(slug__icontains=q))
+        test_lists = list(qs.order_by("name", "pk")[:CYCLE_SEARCH_LIMIT + 1])
+        results = []
+        for test_list in test_lists[:CYCLE_SEARCH_LIMIT]:
+            info = _cycle_test_list_info(test_list)
+            info["in_cycle"] = test_list.pk in in_cycle
+            results.append(info)
+        return render(request, "admin/qa/testlistcycle/partials/_search_results.html", {
+            "results": results,
+            "query": q,
+            "more": len(test_lists) > CYCLE_SEARCH_LIMIT,
+        })
+
+    def add_row_view(self, request):
+        """htmx: a new day row for ``test_list`` at formset index ``index``.
+
+        The row is a real form of the membership formset (same prefix, hidden inputs
+        and fk as the rows Django renders), so it saves like any other row once the
+        page bumps TOTAL_FORMS.
+        """
+        cycle_pk = _int_param(request.GET.get("cycle"))
+        cycle = self.model.objects.filter(pk=cycle_pk).first() if cycle_pk else None
+        inline = TestListCycleMembershipInline(self.model, self.admin_site)
+        # the same rule as the page's Add Test List button (qcy_can_add_rows): the
+        # membership model has permissions of its own
+        if not (self._can_edit_days(request) and inline.has_add_permission(request, cycle)):
+            return HttpResponseForbidden(_("You don't have permission to change test list cycles."))
+        test_list = get_object_or_404(_cycle_test_lists_with_counts(), pk=_int_param(request.GET.get("test_list"), 0))
+        index = _int_param(request.GET.get("index"), 0)
+
+        FormSet = inline.get_formset(request, cycle)
+        formset = FormSet(instance=cycle or self.model(), prefix=FormSet.get_default_prefix())
+        # what BaseFormSet.empty_form does, at a real index and with the test list filled in
+        form = formset.form(
+            auto_id=formset.auto_id,
+            prefix=formset.add_prefix(index),
+            initial={"test_list": test_list.pk, "order": index},
+            empty_permitted=True,
+            use_required_attribute=False,
+            renderer=formset.renderer,
+        )
+        formset.add_fields(form, None)
+        return render(request, "admin/qa/testlistcycle/partials/_cycle_row.html", {
+            "row": {
+                "form": form,
+                "info": _cycle_test_list_info(test_list),
+                "saved": False,
+                "removed": False,
+                "day": index + 1,
+            },
+            "qcy_editable": True,
+            "qcy_can_reorder": inline.has_change_permission(request, cycle),
+            "qcy_can_view_test_lists": _can_view_test_lists(request.user),
+        })
 
 
 class FrequencyForm(forms.ModelForm):
@@ -3161,7 +3950,10 @@ class FrequencyForm(forms.ModelForm):
         super().clean()
 
         recurrences = self.cleaned_data.get('recurrences')
-        if recurrences and not scheduling.calc_nominal_interval(recurrences):
+        if recurrences and frequency_interval_problem(recurrences):
+            # checked first: working out the occurrences of such a rule never finishes
+            self.add_error('recurrences', frequency_interval_problem(recurrences))
+        elif recurrences and not scheduling.calc_nominal_interval(recurrences):
             self.add_error(
                 'recurrences', 'This frequency has zero occurences. Please adjust the schedule and try again'
             )
@@ -3172,18 +3964,199 @@ class FrequencyForm(forms.ModelForm):
         return self.cleaned_data
 
 
-class FrequencyAdmin(BaseQATrackAdmin):
+# How many due dates the Frequency page's "Next due dates" list shows, and how many
+# assignments its Used In card lists before pointing to the full list.
+FREQUENCY_NEXT_DUE_COUNT = 8
+FREQUENCY_USED_IN_LIMIT = 25
+FREQUENCY_WINDOW_FIELDSET = _l("Due Window")
+FREQUENCY_SCHEDULE_FIELDSET = _l("Schedule")
+
+
+# The rule frequencies the schedule widget offers (django-recurrence shows the first four).
+FREQUENCY_WIDGET_FREQS = (dateutil_rrule.YEARLY, dateutil_rrule.MONTHLY, dateutil_rrule.WEEKLY, dateutil_rrule.DAILY)
+# How far ahead the "Next due dates" list looks for dates.
+FREQUENCY_PREVIEW_YEARS = 50
+# How many years frequency_rule_can_occur searches for a rule's first date.
+FREQUENCY_PROBE_YEARS = 100
+
+
+def frequency_interval_problem(recurrences):
+    """A message when a rule of this schedule repeats every 0 (or fewer) days, weeks,
+    months or years, else "". dateutil never finishes working out such a rule."""
+    rules = list(recurrences.rrules) + list(recurrences.exrules)
+    if any(rule.interval is None or rule.interval < 1 for rule in rules):
+        return _("Each rule must repeat every 1 or more days, weeks, months or years.")
+    return ""
+
+
+def frequency_rule_can_occur(rule):
+    """False for a rule that no date can ever match, such as the 30th of February.
+
+    dateutil looks for such a rule's next date all the way to the year 9999, which takes
+    many seconds for a daily rule, so the rule (without its end date or count) is tried
+    over the last FREQUENCY_PROBE_YEARS years before 9999 instead: a matching date, if
+    there is one, turns up within a few decades."""
+    probe = copy.copy(rule)
+    probe.until = None
+    probe.count = None
+    start = datetime.datetime(datetime.MAXYEAR - FREQUENCY_PROBE_YEARS, 1, 1)
+    return probe.to_dateutil_rrule(dtstart=start).after(start, inc=True) is not None
+
+
+class FrequencyPreviewForm(forms.Form):
+    """The schedule as it stands in the Frequency form, for the "Next due dates" list.
+
+    Nothing is saved from it. Its checks are gentler than FrequencyForm's: an empty or
+    half-finished schedule is normal while someone is still building it."""
+
+    recurrences = models.Frequency._meta.get_field("recurrences").formfield(required=False)
+    window_start = forms.IntegerField(min_value=0, required=False)
+    window_end = forms.IntegerField(min_value=0, required=False)
+
+    def clean_recurrences(self):
+        """Refuse rules the preview can't work through quickly: an interval below 1, and
+        hourly or finer rules, which the schedule widget doesn't offer."""
+        recurrences = self.cleaned_data.get("recurrences")
+        if recurrences is None:
+            return recurrences
+        problem = frequency_interval_problem(recurrences)
+        if problem:
+            raise forms.ValidationError(problem, code="qc_rule")
+        rules = list(recurrences.rrules) + list(recurrences.exrules)
+        if any(rule.freq not in FREQUENCY_WIDGET_FREQS for rule in rules):
+            raise forms.ValidationError(
+                _("Due dates can only be listed for daily, weekly, monthly and yearly rules."), code="qc_rule",
+            )
+        return recurrences
+
+
+def frequency_next_due_dates(data, now=None, count=FREQUENCY_NEXT_DUE_COUNT):
+    """The next `count` due dates for the schedule in `data` (recurrences, window_start
+    and window_end as posted by the Frequency form), worked out with the same
+    qatrack_core.scheduling helpers used for real assignments: QC performed today, then
+    on each due date. Each date comes with its QC window.
+
+    Returns a dict for admin/qa/frequency/_next_due.html: ``dates``, ``classic`` and a
+    friendly ``message`` (with ``is_error``) when there's nothing to list."""
+    result = {"dates": [], "classic": False, "message": "", "is_error": False}
+    form = FrequencyPreviewForm(data)
+    if not form.is_valid():
+        result["is_error"] = True
+        if "recurrences" in form.errors:
+            # clean_recurrences's own message when it refused the rules
+            rule_errors = [e for e in form.errors.as_data()["recurrences"] if e.code == "qc_rule"]
+            if rule_errors:
+                result["message"] = rule_errors[0].messages[0]
+            else:
+                result["message"] = _("This schedule can't be read yet. Check its rules and dates.")
+        else:
+            result["message"] = _("The QC window start and end are whole numbers of days, 0 or more.")
+        return result
+
+    recurrences = form.cleaned_data["recurrences"]
+    if recurrences is None or not (recurrences.rrules or recurrences.rdates):
+        if recurrences is not None and (recurrences.exrules or recurrences.exdates):
+            result["is_error"] = True
+            result["message"] = _("This schedule only excludes dates. Add a rule or a date for QC to be due.")
+        else:
+            result["message"] = _("Add a rule or a date to the schedule to see when QC will be due.")
+        return result
+
+    unreadable = _("This schedule can't be read yet. Check its rules and dates.")
+    # A copy to work on: rules no date can match are left out of it (they add no dates
+    # and exclude none, but dateutil would search to the year 9999 for them).
+    recurrences = copy.deepcopy(recurrences)
+    try:
+        recurrences.rrules = [rule for rule in recurrences.rrules if frequency_rule_can_occur(rule)]
+        recurrences.exrules = [rule for rule in recurrences.exrules if frequency_rule_can_occur(rule)]
+    except (ValueError, TypeError, OverflowError):
+        result["is_error"] = True
+        result["message"] = unreadable
+        return result
+    if not (recurrences.rrules or recurrences.rdates):
+        result["is_error"] = True
+        result["message"] = _("No date can match this schedule's rules (the 30th of February, say). Check its rules.")
+        return result
+
+    now = timezone.localtime(now or timezone.now())
+    # Look FREQUENCY_PREVIEW_YEARS ahead at most: a schedule whose exclusions remove
+    # every date would otherwise be searched to the year 9999. django-recurrence adds
+    # its end date (dtend) as a date of its own, so the list stops before it.
+    horizon = now + datetime.timedelta(days=365 * FREQUENCY_PREVIEW_YEARS)
+    if recurrences.dtend is not None:
+        dtend = recurrences.dtend
+        if timezone.is_naive(dtend):
+            dtend = timezone.make_aware(dtend)
+        horizon = min(horizon, dtend)
+    recurrences.dtend = horizon
+
+    frequency = models.Frequency(
+        recurrences=recurrences,
+        window_start=form.cleaned_data["window_start"],
+        window_end=form.cleaned_data["window_end"] or 0,
+    )
+    if recurrences.dtstart is None:
+        frequency.relocalize_recurrence()
+    result["classic"] = frequency.classical
+
+    try:
+        # A first completion today: calc_due_date with no due date yet, as for a new assignment.
+        due = scheduling.calc_due_date(now, None, frequency)
+        while due is not None and due < horizon and len(result["dates"]) < count:
+            window_start, window_end = scheduling.qc_window(due, frequency)
+            result["dates"].append({"due": due, "window_start": window_start, "window_end": window_end})
+            next_due = scheduling.calc_due_date(due, due, frequency)
+            if next_due is None or next_due <= due:
+                break
+            due = next_due
+    except (ValueError, TypeError, OverflowError):
+        result["dates"] = []
+        result["is_error"] = True
+        result["message"] = unreadable
+        return result
+
+    if not result["dates"]:
+        result["is_error"] = True
+        result["message"] = _("This schedule has no due dates after today. Check its dates and any end date or count.")
+    return result
+
+
+def _frequency_form_schedule_data(form, obj=None):
+    """The recurrences/window values the Frequency change form is showing: what was
+    posted when the form is bound, otherwise the saved (or default) values. (A
+    view-only page's form has no fields; its values are the saved ones.)"""
+    names = ("recurrences", "window_start", "window_end")
+    if form.is_bound:
+        return {name: form.data.get(name, "") for name in names}
+
+    data = {}
+    for name in names:
+        if name in form.fields:
+            value = form[name].value()
+        else:
+            value = getattr(obj, name, None)
+        if name == "recurrences" and value and not isinstance(value, str):
+            value = str(value)  # the serialized rules, as the widget shows them
+        data[name] = "" if value is None else value
+    return data
+
+
+class FrequencyAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     prepopulated_fields = {
         'slug': ('name',)
     }
     form = FrequencyForm
-    fields = (
-        "name",
-        "slug",
-        "window_start",
-        "window_end",
-        "recurrences",
+    # Cards: Details, Due Window, Schedule, then the Preview and Used In cards from
+    # admin/qa/frequency/change_form.html.
+    fieldsets = (
+        (None, {"fields": ("name", "slug")}),
+        (FREQUENCY_WINDOW_FIELDSET, {"fields": ("window_start", "window_end")}),
+        (FREQUENCY_SCHEDULE_FIELDSET, {"fields": ("recurrences",)}),
     )
+    qc_fieldset_icons = {
+        FREQUENCY_WINDOW_FIELDSET: "fa-clock-o",
+        FREQUENCY_SCHEDULE_FIELDSET: "fa-repeat",
+    }
 
     list_display = (
         "name",
@@ -3203,10 +4176,48 @@ class FrequencyAdmin(BaseQATrackAdmin):
             "d3/js/d3-3.5.6.min.js",
             "cal-heatmap/js/cal-heatmap.min.js",
             "js/frequency_admin.js",
+            # The "Next due dates" list refreshes over htmx (admin/qa/frequency/frequency_assets.html).
+            "htmx/js/htmx.min.js",
         )
         css = {
             'all': ["cal-heatmap/css/cal-heatmap.css"],
         }
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                'next-due-dates/',
+                self.admin_site.admin_view(self.next_due_dates_view),
+                name='qa_frequency_next_due',
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def next_due_dates_view(self, request):
+        """POST (htmx): the "Next due dates" list for the schedule in the posted form.
+        For anyone who can add or change frequencies; nothing is saved. A schedule that
+        can't be used yet answers 422 with its friendly message in the list's place."""
+        if request.method != "POST":
+            from django.http import HttpResponseNotAllowed
+            return HttpResponseNotAllowed(["POST"])
+        if not (self.has_add_permission(request) or self.has_change_permission(request)):
+            return HttpResponseForbidden()
+        next_due = frequency_next_due_dates(request.POST)
+        status = 422 if next_due["is_error"] else 200
+        return render(request, "admin/qa/frequency/_next_due.html", {"next_due": next_due}, status=status)
+
+    def render_change_form(self, request, context, add=False, change=False, form_url='', obj=None):
+        """Context for the Preview and Used In cards in admin/qa/frequency/change_form.html."""
+        form = context["adminform"].form
+        context["qcf_next_due"] = frequency_next_due_dates(_frequency_form_schedule_data(form, obj))
+        context["qcf_used_in"] = []
+        context["qcf_used_in_count"] = 0
+        if obj is not None and obj.pk:
+            utcs = obj.unittestcollections.select_related("unit", "content_type").order_by("unit__name", "name")
+            context["qcf_used_in_count"] = utcs.count()
+            context["qcf_used_in"] = list(utcs[:FREQUENCY_USED_IN_LIMIT])
+            context["qcf_used_in_more"] = context["qcf_used_in_count"] - len(context["qcf_used_in"])
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 
     @admin.display(description=_l("Recurrences"))
     @mark_safe
@@ -3225,7 +4236,24 @@ class FrequencyAdmin(BaseQATrackAdmin):
         return "<br/>".join(processed)
 
 
-class StatusAdmin(BaseQATrackAdmin):
+def qc_status_label(name, colour, extra_class=""):
+    """A status as the design spec's status label (``.service-event-status-label``).
+
+    The name in black on a transparent box with a 2px border in the status colour,
+    so any colour a site picks stays readable and the colour always comes with its
+    word. Colours that aren't a valid saved colour (``rgba(r,g,b,a)``), e.g. a typo
+    in a form that failed to save, are left out rather than put in the style.
+    """
+    colour = colour if colour and models.color_re.match(colour) else ""
+    return format_html(
+        '<span class="qcs-label service-event-status-label{}" style="border-color: {}">{}</span>',
+        " " + extra_class if extra_class else "",
+        colour or "transparent",
+        name,
+    )
+
+
+class StatusAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     prepopulated_fields = {
         'slug': ('name',)
     }
@@ -3238,6 +4266,26 @@ class StatusAdmin(BaseQATrackAdmin):
         'valid',
         'get_colour',
     )
+
+    fieldsets = (
+        (None, {
+            'fields': ('name', 'slug', 'description'),
+        }),
+        (_l("Behaviour"), {
+            'fields': ('is_default', 'requires_review', 'valid', 'export_by_default'),
+        }),
+        (_l("Colour"), {
+            'fields': ('colour', 'label_preview'),
+        }),
+    )
+    # label_preview isn't saved: it shows how the label will look (status_assets.html
+    # keeps it up to date as the name and colour change).
+    readonly_fields = ('label_preview',)
+    qc_fieldset_icons = {
+        None: "fa-info-circle",
+        fieldsets[1][0]: "fa-sliders",
+        fieldsets[2][0]: "fa-paint-brush",
+    }
 
     class Media:
         js = (
@@ -3253,10 +4301,17 @@ class StatusAdmin(BaseQATrackAdmin):
             ),
         }
 
-    @admin.display(description=_l("Color"))
-    @mark_safe
+    @admin.display(description=_l("Label"))
     def get_colour(self, obj):
-        return '<div style="display: inline-block; width: 20px; height:20px; background-color: %s;"></div>' % obj.colour
+        """The status as it's labelled across QATrack+: its name, bordered in its colour."""
+        return qc_status_label(obj.name, obj.colour)
+
+    @admin.display(description=_l("Label Preview"))
+    def label_preview(self, obj):
+        colour = obj.colour if obj else settings.DEFAULT_TEST_STATUS_COLOUR
+        if obj and obj.name:
+            return qc_status_label(obj.name, colour, "qcs-label-preview")
+        return qc_status_label(_("Status name"), colour, "qcs-label-preview qcs-label-empty")
 
 
 @admin.display(
@@ -3267,13 +4322,104 @@ def utc_unit_name(obj):
     return obj.unit_test_collection.unit.name
 
 
-class TestListInstanceAdmin(SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
-    list_display = ["__str__", utc_unit_name, "test_list", "work_completed", "created_by"]
+def qci_status_label(status):
+    """A test instance status as the design spec's status label: its colour as the
+    border, black text, the status name (status colours always come with their word)."""
+    if status is None:
+        return ""
+    colour = status.colour if status.colour and models.color_re.match(status.colour) else "transparent"
+    return format_html('<span class="qci-label" style="border-color: {}">{}</span>', colour, status.name)
+
+
+def qci_pass_fail_label(pass_fail):
+    """A test instance's pass/fail result as a status label, using the site's own name for it."""
+    if not pass_fail:
+        return ""
+    return format_html(
+        '<span class="qci-label qci-pf-{}">{}</span>',
+        pass_fail,
+        models.PASS_FAIL_CHOICES_DISPLAY.get(pass_fail, pass_fail),
+    )
+
+
+TLI_PERFORMED = _l("Performed")
+TLI_REVIEW = _l("Review")
+TLI_RECORD = _l("Scheduling & Record")
+TLI_COMMENTS = _l("Comments")
+
+
+class TestListInstanceAdmin(QCAdminDesignMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
+    list_display = ["instance_id", utc_unit_name, "test_list", "work_completed", "created_by", "review_state"]
+    list_display_links = ["instance_id"]
     list_filter = [
         "unit_test_collection__unit",
         "test_list",
     ]
     inlines = [get_attachment_inline("testlistinstance")]
+
+    # Every field that's editable on the model stays editable (work_started,
+    # work_completed, due_date, day, in_progress, all_reviewed, reviewed,
+    # include_for_scheduling, user_key, modified); the rest are shown read-only.
+    fieldsets = (
+        (TLI_PERFORMED, {
+            "fields": (
+                "unit_test_collection", "test_list", "day", "due_date", "work_started", "work_completed",
+                "created_by", "created",
+            ),
+        }),
+        (TLI_REVIEW, {
+            "fields": ("in_progress", "all_reviewed", "reviewed", "reviewed_by", "flagged"),
+        }),
+        (TLI_RECORD, {
+            "fields": ("include_for_scheduling", "user_key", "modified", "modified_by"),
+        }),
+        (TLI_COMMENTS, {
+            "fields": ("comments_display",),
+        }),
+    )
+    readonly_fields = (
+        "unit_test_collection", "test_list", "created_by", "created", "reviewed_by", "flagged", "modified_by",
+        "comments_display",
+    )
+    qc_fieldset_icons = {
+        TLI_PERFORMED: "fa-clipboard",
+        TLI_REVIEW: "fa-check-square-o",
+        TLI_RECORD: "fa-history",
+        TLI_COMMENTS: "fa-commenting-o",
+    }
+    qc_wide_fields = ("comments_display",)
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.select_related("unit_test_collection__unit", "test_list", "created_by")
+
+    @admin.display(description=_l("ID"), ordering="pk")
+    def instance_id(self, obj):
+        return obj.pk
+
+    @admin.display(description=_l("Review Status"), ordering="all_reviewed")
+    def review_state(self, obj):
+        if obj.in_progress:
+            return format_html('<span class="qci-label qci-pf-not_done">{}</span>', _("In Progress"))
+        if obj.all_reviewed:
+            return format_html('<span class="qci-label qci-pf-ok">{}</span>', _("Reviewed"))
+        return format_html('<span class="qci-label qci-pf-tolerance">{}</span>', _("Unreviewed"))
+
+    @admin.display(description=_l("Comments"))
+    def comments_display(self, obj):
+        """The session's comments, oldest first (they're added on the review page, not here)."""
+        comments = list(obj.comments.select_related("user").order_by("submit_date")) if obj.pk else []
+        if not comments:
+            return format_html('<span class="qc-empty">{}</span>', _("No comments"))
+        rows = format_html_join(
+            "",
+            '<li><span class="qci-comment-meta">{} &middot; {}</span><span class="qci-comment-text">{}</span></li>',
+            (
+                (c.name, date_formatter(timezone.localtime(c.submit_date), "DATETIME_FORMAT"), c.comment)
+                for c in comments
+            ),
+        )
+        return format_html('<ul class="qci-comments">{}</ul>', rows)
 
     def render_delete_form(self, request, context):
         instance = context['object']
@@ -3285,6 +4431,10 @@ class TestListInstanceAdmin(SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
         se_ib_qs = instance.serviceevents_initiated.all()
         default_ses = ServiceEventStatus.get_default()
         context.update({'se_rtsqa_qs': se_rtsqa_qs, 'se_ib_qs': se_ib_qs, 'default_ses': default_ses})
+        # The test instances deleted with it, listed on the confirmation page
+        context['test_instances'] = instance.testinstance_set.select_related(
+            "unit_test_info__test", "status", "modified_by",
+        ).order_by("order", "pk")
         return super().render_delete_form(request, context)
 
     def has_add_permission(self, request):
@@ -3292,24 +4442,95 @@ class TestListInstanceAdmin(SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
         return False
 
 
-class TestInstanceAdmin(SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
+TI_RESULT = _l("Result")
+TI_CONTEXT = _l("Context")
+TI_STORED = _l("Stored Analysis Results")
+
+
+class TestInstanceAdmin(QCAdminDesignMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
 
     list_display = [
-        "__str__",
-        "test_list_instance",
+        "instance_id",
         "test_name",
         "unit_name",
         "test_list_name",
+        "test_list_instance_id",
+        "status_label",
+        "pass_fail_label",
         "work_completed",
         "created_by",
     ]
+    list_display_links = ["instance_id"]
     inlines = [get_attachment_inline("testinstance")]
+
+    # Every field that's editable on the model stays editable (status, the values,
+    # skipped, comment, work_completed, order, created); the rest are shown read-only.
+    fieldsets = (
+        (TI_RESULT, {
+            "fields": (
+                "value", "string_value", "date_value", "datetime_value", "skipped", "status",
+                "pass_fail_label", "reviewed_by", "review_date", "comment",
+            ),
+        }),
+        (TI_CONTEXT, {
+            "fields": (
+                "unit_test_info_link", "test_list_instance_link", "reference", "tolerance", "work_started",
+                "work_completed", "order", "created", "created_by", "modified", "modified_by",
+            ),
+        }),
+        (TI_STORED, {
+            "fields": ("json_value",),
+        }),
+    )
+    readonly_fields = (
+        "pass_fail_label", "reviewed_by", "review_date", "unit_test_info_link", "test_list_instance_link",
+        "reference", "tolerance", "work_started", "created_by", "modified", "modified_by",
+    )
+    qc_fieldset_icons = {
+        TI_RESULT: "fa-check-circle-o",
+        TI_CONTEXT: "fa-sitemap",
+        TI_STORED: "fa-database",
+    }
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
         return qs.select_related(
             "test_list_instance", "test_list_instance__test_list", "unit_test_info", "unit_test_info__test",
-            "created_by"
+            "created_by", "unit_test_info__unit", "status",
+        )
+
+    @admin.display(description=_l("ID"), ordering="pk")
+    def instance_id(self, obj):
+        return obj.pk
+
+    @admin.display(description=_l("Test List Instance"), ordering="test_list_instance_id")
+    def test_list_instance_id(self, obj):
+        return obj.test_list_instance_id
+
+    @admin.display(description=_l("Status"), ordering="status__name")
+    def status_label(self, obj):
+        return qci_status_label(obj.status)
+
+    @admin.display(description=_l("Pass Fail"), ordering="pass_fail")
+    def pass_fail_label(self, obj):
+        return qci_pass_fail_label(obj.pass_fail)
+
+    @admin.display(description=_l("Unit Test Info"))
+    def unit_test_info_link(self, obj):
+        uti = obj.unit_test_info
+        url = reverse("admin:qa_unittestinfo_change", args=(uti.pk,), current_app=self.admin_site.name)
+        return format_html('<a href="{}">{} &middot; {}</a>', url, uti.test.name, uti.unit.name)
+
+    @admin.display(description=_l("Test List Instance"))
+    def test_list_instance_link(self, obj):
+        tli = obj.test_list_instance
+        url = reverse("admin:qa_testlistinstance_change", args=(tli.pk,), current_app=self.admin_site.name)
+        completed = date_formatter(timezone.localtime(tli.work_completed), "DATETIME_FORMAT") if tli.work_completed else ""
+        return format_html(
+            '<a href="{}">{} &middot; {}</a>',
+            url,
+            tli.test_list.name,
+            completed or _("ID %(id)s") % {"id": tli.pk},
         )
 
     @admin.display(
@@ -3446,16 +4667,152 @@ def testlist_new_tolerance(request):
     }, status=status)
 
 
-class ToleranceAdmin(BasicSaveUserAdmin):
+def tolerance_limit_zones(tol):
+    """The result zones a numerical tolerance gives, low to high, for the limits preview.
+
+    Returns ``[zone, (field, value), zone, …]``: each zone is OK, TOLERANCE or ACTION
+    and each ``(field, value)`` a limit that is set. A blank limit isn't used, as in
+    TestInstance.float_pass_fail, so a zone runs on to the next limit that is set.
+    Two equal limits next to each other (allowed: Tolerance.clean_tols only needs
+    them in order) have no zone between them, since no value lies strictly between.
+    Limits that are out of order (which won't save) give ``None`` for every zone.
+    tolerance_assets.html draws the same zones in the browser as limits are typed.
+    """
+    fields = (models.ACT_LOW, models.TOL_LOW, models.TOL_HIGH, models.ACT_HIGH)
+    limits = [(f, getattr(tol, f)) for f in fields if getattr(tol, f) is not None]
+    if not limits:
+        return []
+    if any(low > high for (_lf, low), (_hf, high) in zip(limits, limits[1:])):
+        result = [None]
+        for limit in limits:
+            result += [limit, None]
+        return result
+
+    def zone(value):
+        al = tol.act_low if tol.act_low is not None else float("-inf")
+        tl = tol.tol_low if tol.tol_low is not None else float("-inf")
+        th = tol.tol_high if tol.tol_high is not None else float("inf")
+        ah = tol.act_high if tol.act_high is not None else float("inf")
+        if not al <= value <= ah:
+            return models.ACTION
+        if not tl <= value <= th:
+            return models.TOLERANCE
+        return models.OK
+
+    values = [v for _f, v in limits]
+    # A point inside each gap between limits (and beyond each end) tells its zone.
+    points = [values[0] - 1] + [(a + b) / 2. for a, b in zip(values, values[1:])] + [values[-1] + 1]
+    result = [zone(points[0])]
+    for i, ((field, value), point) in enumerate(zip(limits, points[1:])):
+        result.append((field, value))
+        if i + 1 < len(limits) and limits[i + 1][1] == value:
+            # no gap between equal limits, so no zone to show
+            continue
+        result.append(zone(point))
+    return result
+
+
+class ToleranceAdmin(QCAdminDesignMixin, BasicSaveUserAdmin):
     form = ToleranceForm
     list_filter = ["type"]
 
-    class Media:
-        js = (
-            "admin/js/jquery.init.js",
-            'jquery/js/jquery.min.js',
-            "js/tolerance_admin.js",
-        )
+    fieldsets = (
+        (_l("Type"), {
+            # bool_warning_only is only for Boolean tolerances, which this page never
+            # edits; it stays in the form (as before) but is hidden (tolerance_assets.html).
+            'fields': ('type', 'bool_warning_only'),
+        }),
+        (_l("Limits"), {
+            'fields': ('act_low', 'tol_low', 'tol_high', 'act_high', 'limits_preview'),
+        }),
+        (_l("Multiple Choice Values"), {
+            'fields': ('mc_pass_choices', 'mc_tol_choices', 'choices_preview'),
+        }),
+    )
+    # The previews aren't saved: tolerance_assets.html redraws them as values are typed.
+    readonly_fields = ('limits_preview', 'choices_preview')
+    qc_wide_fields = ('limits_preview', 'choices_preview')
+    qc_fieldset_icons = {
+        fieldsets[0][0]: "fa-info-circle",
+        fieldsets[1][0]: "fa-arrows-h",
+        fieldsets[2][0]: "fa-list-ul",
+    }
+
+    # The old Media script (js/tolerance_admin.js) hid bool_warning_only by Django's
+    # .form-row markup, which the cards don't have: tolerance_assets.html does it now,
+    # along with showing only the card that fits the chosen type.
+
+    LIMIT_FIELDS = (models.ACT_LOW, models.TOL_LOW, models.TOL_HIGH, models.ACT_HIGH)
+
+    @staticmethod
+    def _status_words():
+        return {models.OK: models.OK_DISP, models.TOLERANCE: models.TOL_DISP, models.ACTION: models.ACT_DISP}
+
+    @classmethod
+    def limit_labels(cls):
+        return {f: str(models.Tolerance._meta.get_field(f).verbose_name) for f in cls.LIMIT_FIELDS}
+
+    @admin.display(description=_l("Preview"))
+    def limits_preview(self, obj):
+        words = self._status_words()
+        labels = self.limit_labels()
+        items, warning = [], ""
+        for item in tolerance_limit_zones(obj) if obj else []:
+            if isinstance(item, tuple):
+                field, value = item
+                items.append({"limit": True, "field": field, "label": labels[field], "value": obj._plain_limit(value)})
+            else:
+                items.append({"zone": item or "unknown", "word": words.get(item, "?")})
+        limits = [(f, getattr(obj, f)) for f in self.LIMIT_FIELDS if obj and getattr(obj, f) is not None]
+        for (low_field, low), (high_field, high) in zip(limits, limits[1:]):
+            if low > high:
+                # Same words as the server's check (Tolerance.clean_tols)
+                warning = _("%(high)s must be at least %(low)s.") % {"high": labels[high_field], "low": labels[low_field]}
+                break
+        return loader.render_to_string("admin/qa/tolerance/_limits_preview.html", {
+            "items": items,
+            "warning": warning,
+            "type": obj.type if obj else "",
+        })
+
+    @admin.display(description=_l("Preview"))
+    def choices_preview(self, obj):
+        def split(value):
+            return [c.strip() for c in (value or "").split(",") if c.strip()]
+
+        pass_choices = split(obj.mc_pass_choices) if obj else []
+        tol_choices = split(obj.mc_tol_choices) if obj else []
+        # Results are matched to the choices ignoring case, OK list first.
+        lowered = {c.lower() for c in pass_choices}
+        return loader.render_to_string("admin/qa/tolerance/_choices_preview.html", {
+            "pass_choices": pass_choices,
+            "tol_choices": tol_choices,
+            "in_both": [c for c in tol_choices if c.lower() in lowered],
+            "words": self._status_words(),
+            "type": obj.type if obj else "",
+        })
+
+    def render_change_form(self, request, context, add=False, change=False, form_url='', obj=None):
+        if obj is not None and obj.pk:
+            utis = models.UnitTestInfo.objects.filter(tolerance=obj).exclude(test__hidden=True)
+            context["qct_used_count"] = utis.count()
+            context["qct_used_units"] = list(
+                utis.values("unit_id", "unit__name").annotate(n=Count("id")).order_by("unit__name")
+            )
+            if request.user.has_perm("qa.view_unittestinfo") or request.user.has_perm("qa.change_unittestinfo"):
+                # tolerance__id__exact (and unit__id__exact) are lookups the Unit Test
+                # Info list accepts without a list filter of its own.
+                context["qct_used_url"] = "%s?tolerance__id__exact=%d" % (
+                    reverse("admin:qa_unittestinfo_changelist"), obj.pk
+                )
+        # For tolerance_assets.html's previews (json_script)
+        context["qct_js"] = {
+            "words": {k: str(v) for k, v in self._status_words().items()},
+            "labels": self.limit_labels(),
+            "percent": models.PERCENT,
+            "choice": models.MULTIPLE_CHOICE,
+        }
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 
     def get_queryset(self, *args, **kwargs):
         qs = super().get_queryset(*args, **kwargs)
@@ -3468,12 +4825,99 @@ class ToleranceAdmin(BasicSaveUserAdmin):
         return super().has_change_permission(request, obj)
 
 
-class AutoReviewAdmin(BaseQATrackAdmin):
-    list_display = (str, "pass_fail", "status")
+# QC result colours from the design spec, for the result (pass/fail) labels on the
+# Auto Review pages. Always drawn with the result's name.
+QC_RESULT_COLOURS = {
+    models.OK: "#00a65a",
+    models.TOLERANCE: "#f39c12",
+    models.ACTION: "#dd4b39",
+    models.NO_TOL: "#00c0ef",
+    models.NOT_DONE: "#b5bbc8",
+}
+
+
+def qc_result_label(pass_fail):
+    """A QC result (OK, Tolerance, …) as a label bordered in its design spec colour."""
+    return format_html(
+        '<span class="qca-result" style="border-color: {}">{}</span>',
+        QC_RESULT_COLOURS.get(pass_fail, "#d2d6de"),
+        models.PASS_FAIL_CHOICES_DISPLAY.get(pass_fail, pass_fail),
+    )
+
+
+def auto_review_rule_display(rule):
+    """"OK → [Approved]": the result and the status label it sets."""
+    return format_html(
+        '<span class="qca-rule">{} <span class="qca-arrow" aria-hidden="true">&rarr;</span>'
+        '<span class="tl-visually-hidden">{}</span> {}</span>',
+        qc_result_label(rule.pass_fail),
+        _("sets the status to"),
+        qc_status_label(rule.status.name, rule.status.colour),
+    )
+
+
+def status_label_data():
+    """{status id: {"name", "colour"}} for pages that redraw a status label in the browser."""
+    return {
+        str(s.pk): {"name": s.name, "colour": s.colour if models.color_re.match(s.colour or "") else ""}
+        for s in models.TestInstanceStatus.objects.order_by("name")
+    }
+
+
+class AutoReviewAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
+    list_display = ("__str__", "pass_fail", "status", "status_label")
     list_editable = ["pass_fail", "status"]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("status")
+
+    @admin.display(description=_l("Status Label"), ordering="status__name")
+    def status_label(self, obj):
+        """The saved status as its label; autoreviewrule/change_list.html redraws it as the select changes."""
+        return qc_status_label(obj.status.name, obj.status.colour)
+
+    def changelist_view(self, request, extra_context=None):
+        extra_context = extra_context or {}
+        extra_context["qca_statuses"] = status_label_data()
+        return super().changelist_view(request, extra_context=extra_context)
+
+
+class AutoReviewRuleCheckboxes(forms.CheckboxSelectMultiple):
+    """The rule set's rules as a checkbox list grouped by result, each with its status label.
+
+    Replaces the old two-list (filter_horizontal) picker; it posts the same rule ids.
+    Groups follow PASS_FAIL_CHOICES order (OK, Tolerance, …) and only results that
+    have rules are shown.
+    """
+
+    template_name = "admin/qa/autoreviewruleset/_rules_checkboxes.html"
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        by_result = {}
+        for _group, group_options, _index in context["widget"]["optgroups"]:
+            for option in group_options:
+                rule = getattr(option["value"], "instance", None)
+                if rule is None:
+                    continue
+                option["status_label"] = qc_status_label(rule.status.name, rule.status.colour)
+                by_result.setdefault(rule.pass_fail, []).append(option)
+        context["widget"]["result_groups"] = [
+            {"key": key, "label": qc_result_label(key), "name": display, "options": by_result[key]}
+            for key, display in models.PASS_FAIL_CHOICES if key in by_result
+        ]
+        return context
 
 
 class AutoReviewRuleSetAdminForm(forms.ModelForm):
+
+    # Same field as the model's (required, the same rules), drawn as a checkbox list.
+    rules = forms.ModelMultipleChoiceField(
+        queryset=models.AutoReviewRule.objects.select_related("status").order_by("status__name", "pk"),
+        widget=AutoReviewRuleCheckboxes,
+        label=models.AutoReviewRuleSet._meta.get_field("rules").verbose_name,
+        help_text=models.AutoReviewRuleSet._meta.get_field("rules").help_text,
+    )
 
     class Meta:
         model = models.AutoReviewRuleSet
@@ -3490,23 +4934,63 @@ class AutoReviewRuleSetAdminForm(forms.ModelForm):
         return is_default
 
 
-class AutoReviewRuleSetAdmin(BaseQATrackAdmin):
+class AutoReviewRuleSetAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     list_display = ("__str__", "is_default", 'get_rules_display')
-
-    filter_horizontal = ("rules",)
 
     form = AutoReviewRuleSetAdminForm
 
+    fieldsets = (
+        (None, {
+            'fields': ('name', 'is_default'),
+        }),
+        (_l("Rules"), {
+            'fields': ('rules',),
+        }),
+    )
+    qc_wide_fields = ('rules',)
+    qc_fieldset_icons = {
+        None: "fa-info-circle",
+        fieldsets[1][0]: "fa-check-square-o",
+    }
+
+    # How many tests the Used In card lists before pointing to the Tests list.
+    USED_IN_LIMIT = 50
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related(
+            Prefetch("rules", queryset=models.AutoReviewRule.objects.select_related("status"))
+        )
+
     @admin.display(description=_l("Rules"))
-    @mark_safe
     def get_rules_display(self, obj):
-        return "<br>".join(str(rule) for rule in obj.rules.all().order_by('pass_fail'))
+        order = [key for key, _display in models.PASS_FAIL_CHOICES]
+        rules = sorted(obj.rules.all(), key=lambda r: (order.index(r.pass_fail) if r.pass_fail in order else 99, r.pk))
+        return format_html_join(mark_safe("<br>"), "{}", ((auto_review_rule_display(rule),) for rule in rules))
+
+    def render_change_form(self, request, context, add=False, change=False, form_url='', obj=None):
+        if obj is not None and obj.pk:
+            tests = models.Test.objects.filter(autoreviewruleset=obj).order_by("name")
+            context["qca_used_count"] = tests.count()
+            context["qca_used_tests"] = list(tests.only("pk", "name")[:self.USED_IN_LIMIT])
+            if request.user.has_perm("qa.view_test") or request.user.has_perm("qa.change_test"):
+                context["qca_can_view_tests"] = True
+                # A lookup the Tests list accepts without a list filter of its own.
+                context["qca_used_url"] = "%s?autoreviewruleset__id__exact=%d" % (
+                    reverse("admin:qa_test_changelist"), obj.pk
+                )
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 
 
-class AutoSaveAdmin(BaseQATrackAdmin):
+class AutoSaveAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     list_display = (
         "created", "created_by", 'modified', 'modified_by', 'unit', 'unit_test_collection', 'test_list', 'recover'
     )
+    # The saved values are shown, not edited: qatrack_core's JSONField has no form field
+    # of its own, so the form would show them as Python text and save that text back
+    # as a plain string, which Perform QC can no longer recover.
+    exclude = ("data",)
+    readonly_fields = ("saved_data",)
+    qc_wide_fields = ("saved_data",)
 
     def get_queryset(self, *args, **kwargs):
         qs = super().get_queryset(*args, **kwargs)
@@ -3514,14 +4998,63 @@ class AutoSaveAdmin(BaseQATrackAdmin):
             "created_by", "modified_by", "unit_test_collection", "unit_test_collection__unit", "test_list"
         )
 
+    @admin.display(description=_l("Unit"), ordering="unit_test_collection__unit__name")
     def unit(self, obj):
         return obj.unit_test_collection.unit.name
 
-    @mark_safe
+    @staticmethod
+    def recover_url(obj):
+        """The Perform QC page with this auto save loaded, built as that page's own "Auto
+        Saved Sessions" menu builds it: on the saved cycle day, and through Continue for a
+        session that was already in progress."""
+        if obj.test_list_instance_id:
+            base = reverse("continue_tli", kwargs={'pk': obj.test_list_instance_id})
+        else:
+            base = reverse("perform_qa", kwargs={'pk': obj.unit_test_collection_id})
+        return base + "?autosave_id=%d&day=%d" % (obj.pk, obj.day + 1)
+
+    @admin.display(description=_l("Saved Data"))
+    def saved_data(self, obj):
+        """The auto save's values as indented JSON, read-only."""
+        if obj is None or obj.data in (None, "", {}, []):
+            return format_html('<span class="qc-empty">{}</span>', _("Nothing saved yet"))
+        text = json.dumps(obj.data, indent=2, sort_keys=True, ensure_ascii=False, default=str)
+        return format_html('<pre class="qcas-data">{}</pre>', text)
+
+    @admin.display(description=_l("Recover"))
     def recover(self, obj):
-        href = reverse("perform_qa", kwargs={'pk': obj.unit_test_collection_id}) + "?autosave_id=%d" % obj.pk
-        title = _("Click to continue this auto saved session")
-        return '<a href="%s" title="%s">%s</a>' % (href, title, _("Recover"))
+        # A small button-style link (styled in admin/qa/autosave/change_list.html).
+        return format_html(
+            '<a href="{}" class="qcas-recover-btn" title="{}"><i class="fa fa-undo" aria-hidden="true"></i> {}</a>',
+            self.recover_url(obj),
+            _("Click to continue this auto saved session"),
+            _("Recover"),
+        )
+
+    def render_change_form(self, request, context, add=False, change=False, form_url='', obj=None):
+        """Context for the summary card in admin/qa/autosave/change_form.html."""
+        if obj is not None and obj.pk:
+            context["qcas_summary"] = autosave_summary(obj)
+            context["qcas_recover_url"] = self.recover_url(obj)
+        return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
+
+
+def autosave_summary(autosave):
+    """What an auto save holds, counted from its data ({"tests": {slug: value}, "skips",
+    "comments", "tli_comment"}, as qa.views.perform.autosave saves it): how many tests
+    have a value, how many were skipped and how many have a comment."""
+    data = autosave.data if isinstance(autosave.data, dict) else {}
+
+    def count(key, test):
+        values = data.get(key)
+        return sum(1 for v in values.values() if test(v)) if isinstance(values, dict) else 0
+
+    return {
+        "values": count("tests", lambda v: v not in (None, "")),
+        "skips": count("skips", bool),
+        "comments": count("comments", lambda v: bool(v and str(v).strip())),
+        "has_tli_comment": bool(str(data.get("tli_comment") or "").strip()),
+    }
 
 
 admin.site.register([models.Tolerance], ToleranceAdmin)
