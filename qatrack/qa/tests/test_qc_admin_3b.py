@@ -260,6 +260,18 @@ class TestChangePage(UTCAdminTestCase):
         self.assertNotIn('id="qc-save-btn"', html)
         self.assertNotIn('id="qc-continue-btn"', html)
 
+    def test_failed_save_as_new_is_titled_as_an_add(self):
+        # Django draws the change form for the unsaved copy; it isn't "Edit None"
+        data = self.saved_data(_saveasnew='Save as New')
+        del data['_save']
+        html = self.client.post(self.url_change, data).content.decode()
+        title = re.search(r'<title>(.*?)</title>', html, re.S).group(1)
+        self.assertTrue(title.startswith('Add Test List Assignment'), title)
+        self.assertIn('Add Test List Assignment', html.split('class="tl-header-bar', 1)[1][:2000])
+        crumbs = re.search(r'<div class="breadcrumbs">(.*?)</div>', html, re.S).group(1)
+        self.assertNotIn('None', crumbs)
+        self.assertIn('Add', crumbs)
+
     def test_buttons_follow_djangos_rules(self):
         html = self.client.get(self.url_change).content.decode()
         self.assertIn('id="qc-save-btn"', html)

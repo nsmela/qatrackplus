@@ -8,7 +8,7 @@
   View-only users get Django's read-only fieldsets instead of the cards.
 #}
 
-{% block title %}{% if add %}{% trans "Add Test" %}{% else %}{{ original.name }} | {% trans "Edit Test" %}{% endif %} | {% trans 'QATrack+ Admin Site' %}{% endblock %}
+{% block title %}{% if add or not original.pk %}{% trans "Add Test" %}{% else %}{{ original.name }} | {% trans "Edit Test" %}{% endif %} | {% trans 'QATrack+ Admin Site' %}{% endblock %}
 {% block pretitle %}{% endblock %}
 {% block content_title %}{% endblock %}
 {% block content_subtitle %}{% endblock %}
@@ -20,7 +20,7 @@
 <div class="tl-header-bar">
   <div class="tl-header-left">
     <h1 class="tl-header-title">
-      {% if add %}{% trans "Add Test" %}{% else %}{% trans "Edit Test" %}{% if original.pk %}
+      {% if add or not original.pk %}{% trans "Add Test" %}{% else %}{% trans "Edit Test" %}{% if original.pk %}
         <span class="tl-header-id"><span class="tl-header-id-sep" aria-hidden="true">&middot;</span> {% trans "ID" %} {{ original.pk }}</span>{% endif %}{% endif %}
     </h1>
     {% if original.pk %}

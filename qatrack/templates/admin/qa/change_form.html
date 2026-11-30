@@ -17,9 +17,12 @@ Per-model templates extend this one and override its blocks:
 ModelAdmin attributes that tune the cards: see qatrack/qa/templatetags/qc_admin.py.
 Styles and JS: admin/qa/shared/_qc_assets.html.
 View-only users keep the same cards, with every field read-only.
+After a Save as New that didn't validate, Django draws the change form (add is False)
+for a copy that isn't saved yet, so the titles test "add or not original.pk": the page
+says "Add …", as Django's own heading does, instead of "Edit None".
 {% endcomment %}
 
-{% block title %}{% if add %}{% blocktrans with name=opts.verbose_name|capfirst %}Add {{ name }}{% endblocktrans %}{% else %}{{ original|truncatewords:"18" }} | {% if has_change_permission %}{% blocktrans with name=opts.verbose_name|capfirst %}Edit {{ name }}{% endblocktrans %}{% else %}{% blocktrans with name=opts.verbose_name|capfirst %}View {{ name }}{% endblocktrans %}{% endif %}{% endif %} | {% trans 'QATrack+ Admin Site' %}{% endblock %}
+{% block title %}{% if add or not original.pk %}{% blocktrans with name=opts.verbose_name|capfirst %}Add {{ name }}{% endblocktrans %}{% else %}{{ original|truncatewords:"18" }} | {% if has_change_permission %}{% blocktrans with name=opts.verbose_name|capfirst %}Edit {{ name }}{% endblocktrans %}{% else %}{% blocktrans with name=opts.verbose_name|capfirst %}View {{ name }}{% endblocktrans %}{% endif %}{% endif %} | {% trans 'QATrack+ Admin Site' %}{% endblock %}
 {% block pretitle %}{% endblock %}
 {% block content_title %}{% endblock %}
 {% block content_subtitle %}{% endblock %}
@@ -31,7 +34,7 @@ View-only users keep the same cards, with every field read-only.
 <div class="tl-header-bar qc-header-bar">
   <div class="tl-header-left">
     <h1 class="tl-header-title">
-      {% block qc_title %}{% if add %}{% blocktrans with name=opts.verbose_name|capfirst %}Add {{ name }}{% endblocktrans %}{% elif not has_change_permission %}{% blocktrans with name=opts.verbose_name|capfirst %}View {{ name }}{% endblocktrans %}{% else %}{% blocktrans with name=opts.verbose_name|capfirst %}Edit {{ name }}{% endblocktrans %}{% endif %}{% endblock %}{% if original.pk %}
+      {% block qc_title %}{% if add or not original.pk %}{% blocktrans with name=opts.verbose_name|capfirst %}Add {{ name }}{% endblocktrans %}{% elif not has_change_permission %}{% blocktrans with name=opts.verbose_name|capfirst %}View {{ name }}{% endblocktrans %}{% else %}{% blocktrans with name=opts.verbose_name|capfirst %}Edit {{ name }}{% endblocktrans %}{% endif %}{% endblock %}{% if original.pk %}
         <span class="tl-header-id"><span class="tl-header-id-sep" aria-hidden="true">&middot;</span> {% trans "ID" %} {{ original.pk }}</span>{% endif %}
     </h1>
     {% if original.pk %}

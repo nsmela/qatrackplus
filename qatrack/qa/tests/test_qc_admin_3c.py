@@ -343,6 +343,8 @@ class TestChangeForm(TestCase):
         self.assertEqual(resp.status_code, 200)
         html = resp.content.decode()
         self.assertRegex(html, r'<h1 class="tl-header-title">\s*View Reference & Tolerance')
+        # the browser tab says the same as the heading
+        self.assertRegex(html, r'<title>[^<]*\| View Reference &(amp;)? Tolerance \|')
         self.assertIn('<dd class="qcr-value">100</dd>', html)
         self.assertIn('<dd>Simple Numerical</dd>', html)
         self.assertIn('id="qc-card-history"', html)

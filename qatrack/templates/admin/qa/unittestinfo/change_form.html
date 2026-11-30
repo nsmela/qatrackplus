@@ -14,7 +14,7 @@ posted (as hidden inputs) exactly as the read-only inputs were. CSS:
 admin/qa/unittestinfo/unittestinfo_assets.html.
 {% endcomment %}
 
-{% block title %}{% blocktrans with test=original.test.name unit=original.unit.name %}{{ test }} on {{ unit }}{% endblocktrans %} | {% trans "Set Reference & Tolerance" %} | {% trans 'QATrack+ Admin Site' %}{% endblock %}
+{% block title %}{% blocktrans with test=original.test.name unit=original.unit.name %}{{ test }} on {{ unit }}{% endblocktrans %} | {% if has_change_permission %}{% trans "Set Reference & Tolerance" %}{% else %}{% trans "View Reference & Tolerance" %}{% endif %} | {% trans 'QATrack+ Admin Site' %}{% endblock %}
 
 {% block qc_title %}{% if has_change_permission %}{% trans "Set Reference & Tolerance" %}{% else %}{% trans "View Reference & Tolerance" %}{% endif %}{% endblock %}
 
