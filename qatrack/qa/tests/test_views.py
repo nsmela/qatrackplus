@@ -2527,4 +2527,5 @@ class TestCopyReferencesTolerancesView(TestCase):
         response = self.client.get(self.url)
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'qa/copy_refs_tols.html')
-        self.assertContains(response, 'Copy References &amp; Tolerances')
+        # the title row's heading ({% trans %} prints the & as it is)
+        self.assertContains(response, '<h1 class="tl-header-title">Copy References & Tolerances</h1>')

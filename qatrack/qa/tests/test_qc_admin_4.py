@@ -484,6 +484,13 @@ class TestTestPackPages(TestCase):
         self.assertIn('Test List Cycles', html)
         self.assertNotIn('Test Lists Cycles', html)
 
+    def test_pages_have_the_admin_header_links_and_nav_sidebar(self):
+        # the admin's own page context, as the other QC pages have it
+        for name in ('admin:qa_export_testpack', 'admin:qa_import_testpack'):
+            html = self.client.get(reverse(name)).content.decode()
+            self.assertIn('id="user-tools"', html, name)
+            self.assertIn('id="nav-sidebar"', html, name)
+
     def test_pages_need_change_test_list_permission(self):
         viewer = create_user(uname='viewer', pwd='pwd', is_staff=True, is_superuser=False)
         viewer.user_permissions.add(Permission.objects.get(codename='view_testlist'))

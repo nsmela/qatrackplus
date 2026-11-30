@@ -394,6 +394,8 @@ class TestCopyPage(TestCase):
         # the admin's own page context: the header's user links and the nav sidebar
         self.assertIn('id="user-tools"', html)
         self.assertIn('id="nav-sidebar"', html)
+        # the title row is the only heading: Django's own <h1>{{ title }}</h1> isn't drawn
+        self.assertNotIn('<h1>Copy References', html)
 
     def test_preview_lists_the_changes(self):
         resp = self.client.post(self.url, dict(self.data, stage='1'))
