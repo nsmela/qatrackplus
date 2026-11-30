@@ -1,10 +1,12 @@
 from django.conf import settings
+from django.contrib import admin
 from django.contrib.auth.models import Permission
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 from django.urls import resolve, reverse
 from django.utils.translation import gettext as _
 
 from qatrack.qa import models
+from qatrack.qa.admin import TestListMembershipInline
 from qatrack.qa.tests import utils
 
 
@@ -225,19 +227,27 @@ class TestRawIdWrapperIconTest(TestCase):
         proves they exist, not that the href is missing, and would pass
         unchanged on the day Django fixed this for us.
 
-        Uses a Test List Cycle: the Test List page's tests are edited in the
-        test list builder, which doesn't render the raw id inline's icons.
+        Renders the Test List membership inline's own `test` widget rather than
+        a page: the Test List page edits its tests in the test list builder and
+        the Test List Cycle page in its day builder, so neither draws the raw id
+        inline's icons any more.
         """
         test_list = utils.create_test_list()
-        cycle = utils.create_cycle(test_lists=[test_list])
-        response = self.client.get(
-            reverse('admin:qa_testlistcycle_change', args=[cycle.pk])
+        test = utils.create_test()
+        membership = utils.create_test_list_membership(test_list, test)
+        request = RequestFactory().get('/')
+        request.user = self.user
+        inline = TestListMembershipInline(models.TestList, admin.site)
+        formset = inline.get_formset(request, test_list)(
+            instance=test_list, queryset=inline.get_queryset(request)
         )
-        self.assertContains(response, 'related-widget-wrapper-link view-related')
-        self.assertContains(response, 'data-href-template')
+        form = next(f for f in formset.forms if f.instance.pk == membership.pk)
+        html = str(form['test'])
+        self.assertIn('related-widget-wrapper-link view-related', html)
+        self.assertIn('data-href-template', html)
         # the actual premise: the icon's href is not rendered for us
-        change_url = reverse('admin:qa_testlist_change', args=[test_list.pk])
-        self.assertNotContains(response, 'href="%s"' % change_url)
+        change_url = reverse('admin:qa_test_change', args=[test.pk])
+        self.assertNotIn('href="%s"' % change_url, html)
 
     def test_the_change_form_asks_django_to_fill_the_icons_in(self):
         test_list = utils.create_test_list()
