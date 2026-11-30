@@ -18,6 +18,9 @@ admin/qa/unittestinfo/unittestinfo_assets.html.
 
 {% block qc_title %}{% if has_change_permission %}{% trans "Set Reference & Tolerance" %}{% else %}{% trans "View Reference & Tolerance" %}{% endif %}{% endblock %}
 
+{# the last breadcrumb names the test and unit, not "UnitTestInfo(4)" #}
+{% block breadcrumbs_last %}{% blocktrans with test=original.test.name unit=original.unit.name %}{{ test }} on {{ unit }}{% endblocktrans %}{% endblock %}
+
 {% block qc_header_meta %}{% blocktrans with test=original.test.name unit=original.unit.name %}{{ test }} on {{ unit }}{% endblocktrans %}{% endblock %}
 
 {% block field_sets %}

@@ -246,6 +246,12 @@ class TestChangeForm(TestCase):
         self.assertLess(html.index('id="qc-card-details"'), html.index('id="qc-card-reference-tolerance"'))
         self.assertLess(html.index('id="qc-card-reference-tolerance"'), html.index('id="qc-card-history"'))
 
+    def test_breadcrumbs_name_the_test_and_unit(self):
+        html = self.client.get(self.url).content.decode()
+        crumbs = re.search(r'<div class="breadcrumbs">(.*?)</div>', html, re.S).group(1)
+        self.assertIn('Output on Linac 1', crumbs)
+        self.assertNotIn('UnitTestInfo(', crumbs)
+
     def test_details_is_a_description_list_of_current_values(self):
         html = self.client.get(self.url).content.decode()
         details = html[html.index('id="qcr-details"') : html.index('</dl>', html.index('id="qcr-details"'))]
