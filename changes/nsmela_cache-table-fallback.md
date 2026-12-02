@@ -1,0 +1,2 @@
+* **Install**: A missing or unreachable cache no longer stops every page from loading. QATrack+ works its badge counts out without the cache, which is slower, and logs an error that says to run `python manage.py createcachetable` ([#844](https://github.com/qatrackplus/qatrackplus/issues/844)).
+* **Install**: `migrate` no longer stops with `__fake__.DoesNotExist` when the *QATrack+ Internal* user is missing, for example after earlier migrations were faked ([#844](https://github.com/qatrackplus/qatrackplus/issues/844)).

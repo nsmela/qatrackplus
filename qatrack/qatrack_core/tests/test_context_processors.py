@@ -13,6 +13,7 @@ full-suite run, each one a page fetch, with the traceback ending in
 from unittest import mock
 
 from django.contrib.auth.models import Permission, User
+from django.db import DatabaseError
 from django.test import RequestFactory, TestCase
 
 # NOT imported at module level, deliberately. Importing `qatrack.context_processors`
@@ -121,3 +122,55 @@ class TestNotificationTotal(TestCase):
         """AnonymousUser is normal; no `user` attribute at all is not, and used to be
         evaluated once per permission rather than short-circuiting."""
         assert processors().get_sl_notification_total(RequestFactory().get('/'), 1, 2, 4) == 0
+
+
+class TestBrokenCache(TestCase):
+    """A cache that can't be used slows the pages down; it doesn't take them down (issue #844).
+
+    The default cache is a database table, and before `createcachetable` has been run
+    every cache call raises. These tests make every call raise without issuing any SQL,
+    so the test's own transaction stays usable on every database.
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user('cacheless', 'c@e.com', 'pw')
+        self.request = RequestFactory().get('/')
+        self.request.user = self.user
+        self.broken = mock.Mock()
+        for method in ('get', 'set', 'delete', 'get_or_set', 'add'):
+            getattr(self.broken, method).side_effect = DatabaseError('no such table: qatrack_cache_table')
+
+    def site_context(self):
+        cp = processors()
+        with mock.patch.object(cp, 'cache', self.broken), mock.patch.object(cp, '_cache_failure_logged', False):
+            return cp.site(self.request)
+
+    def test_the_context_is_still_built(self):
+        context = self.site_context()
+        assert context['UNREVIEWED'] == 0
+        assert context['USERS_UNREVIEWED'] == 0
+        assert context['USERS_IN_PROGRESS'] == 0
+        assert context['FAULTS_UNREVIEWED'] == 0
+        assert context['SL_NOTIFICATION_TOTAL'] == 0
+
+    def test_the_failure_is_logged_once_with_the_fix(self):
+        with self.assertLogs('qatrack', level='ERROR') as caught:
+            self.site_context()
+        errors = [r for r in caught.records if r.levelname == 'ERROR']
+        assert len(errors) == 1
+        assert 'createcachetable' in errors[0].getMessage()
+
+    def test_a_working_cache_is_still_used(self):
+        """The fallback is only for failures: normally the value comes from the cache."""
+        cp = processors()
+        with mock.patch.object(cp, 'cache') as working:
+            working.get.return_value = 42
+            assert cp.cache_get_or_set('SOME_KEY', lambda: 0) == 42
+            working.set.assert_not_called()
+
+    def test_a_miss_is_computed_and_stored(self):
+        cp = processors()
+        with mock.patch.object(cp, 'cache') as working:
+            working.get.side_effect = lambda key, default=None: default
+            assert cp.cache_get_or_set('SOME_KEY', lambda: 5) == 5
+            working.set.assert_called_once_with('SOME_KEY', 5)

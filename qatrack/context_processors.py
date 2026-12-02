@@ -19,16 +19,78 @@ from qatrack.service_log.models import (
 
 logger = logging.getLogger('qatrack')
 
-cache.delete(settings.CACHE_UNREVIEWED_FAULT_COUNT)
-cache.delete(settings.CACHE_UNREVIEWED_COUNT)
-cache.delete(settings.CACHE_UNREVIEWED_COUNT_USER)
-cache.delete(settings.CACHE_RTS_QA_COUNT)
-cache.delete(settings.CACHE_RTS_INCOMPLETE_QA_COUNT)
-cache.delete(settings.CACHE_DEFAULT_SE_STATUS)
-cache.delete(settings.CACHE_SE_NEEDING_REVIEW_COUNT)
-cache.delete(settings.CACHE_IN_PROGRESS_COUNT_USER)
-cache.delete(settings.CACHE_SERVICE_STATUS_COLOURS)
-cache.delete(settings.CACHE_SL_NOTIFICATION_TOTAL)
+# The badge counts below are kept in the cache, which is a database table by
+# default. If that table is missing - `createcachetable` not run yet - or the
+# cache is unreachable for any other reason, every cache call raises. This
+# module runs on every page, the error pages included, so an unguarded cache
+# call turns one setup step into a site-wide "Server Error" that hides its own
+# cause (issue #844). The helpers below fall back to working the values out
+# directly: a broken cache costs some speed, not the site.
+
+_MISSING = object()
+_cache_failure_logged = False
+
+
+def _cache_failed(action, key):
+    """Log a cache failure: in full the first time, briefly after that."""
+    global _cache_failure_logged
+    if _cache_failure_logged:
+        logger.debug("Could not %s %r in the cache; using an uncached value.", action, key)
+        return
+    _cache_failure_logged = True
+    logger.error(
+        "Could not %s %r in the cache, so QATrack+ is working values out without it. Pages still load, but more "
+        "slowly. With the default database cache this usually means the cache table is missing: run "
+        "`python manage.py createcachetable`, then restart QATrack+.",
+        action, key, exc_info=True,
+    )
+
+
+def cache_get(key, default=None):
+    try:
+        return cache.get(key, default)
+    except Exception:
+        _cache_failed('read', key)
+        return default
+
+
+def cache_set(key, value):
+    try:
+        cache.set(key, value)
+    except Exception:
+        _cache_failed('store', key)
+
+
+def cache_delete(key):
+    try:
+        cache.delete(key)
+    except Exception:
+        _cache_failed('clear', key)
+
+
+def cache_get_or_set(key, compute):
+    """Like ``cache.get_or_set``, but a cache that fails just means computing the value."""
+    value = cache_get(key, _MISSING)
+    if value is _MISSING:
+        value = compute()
+        cache_set(key, value)
+    return value
+
+
+# Counts cached by a previous run may be out of date, so start each run afresh.
+for _key in (
+    settings.CACHE_UNREVIEWED_FAULT_COUNT,
+    settings.CACHE_UNREVIEWED_COUNT,
+    settings.CACHE_UNREVIEWED_COUNT_USER,
+    settings.CACHE_RTS_QA_COUNT,
+    settings.CACHE_RTS_INCOMPLETE_QA_COUNT,
+    settings.CACHE_DEFAULT_SE_STATUS,
+    settings.CACHE_SE_NEEDING_REVIEW_COUNT,
+    settings.CACHE_IN_PROGRESS_COUNT_USER,
+    settings.CACHE_SERVICE_STATUS_COLOURS,
+    settings.CACHE_SL_NOTIFICATION_TOTAL,
+):
+    cache_delete(_key)
 
 
 def site(request):
@@ -62,7 +124,7 @@ def site(request):
     cur_site = get_current_site(request)
     context.update({'SITE_NAME': cur_site.name, 'SITE_URL': cur_site.domain})
 
-    context['UNREVIEWED'] = cache.get_or_set(
+    context['UNREVIEWED'] = cache_get_or_set(
         settings.CACHE_UNREVIEWED_COUNT,
         TestListInstance.objects.unreviewed_count,
     )
@@ -73,27 +135,27 @@ def site(request):
         TestListInstance.objects.your_unreviewed_count,
     )
 
-    context['DEFAULT_SE_STATUS'] = cache.get_or_set(
+    context['DEFAULT_SE_STATUS'] = cache_get_or_set(
         settings.CACHE_DEFAULT_SE_STATUS,
         ServiceEventStatus.get_default,
     )
 
-    context['SE_NEEDING_REVIEW_COUNT'] = cache.get_or_set(
+    context['SE_NEEDING_REVIEW_COUNT'] = cache_get_or_set(
         settings.CACHE_SE_NEEDING_REVIEW_COUNT,
         ServiceEvent.objects.review_required_count,
     )
 
-    context['SE_RTS_INCOMPLETE_QA_COUNT'] = cache.get_or_set(
+    context['SE_RTS_INCOMPLETE_QA_COUNT'] = cache_get_or_set(
         settings.CACHE_RTS_INCOMPLETE_QA_COUNT,
         ReturnToServiceQA.objects.incomplete_count,
     )
 
-    context['SE_RTS_UNREVIEWED_QA_COUNT'] = cache.get_or_set(
+    context['SE_RTS_UNREVIEWED_QA_COUNT'] = cache_get_or_set(
         settings.CACHE_RTS_QA_COUNT,
         ReturnToServiceQA.objects.unreviewed_count,
     )
 
-    context['SL_NOTIFICATION_TOTAL'] = cache.get_or_set(
+    context['SL_NOTIFICATION_TOTAL'] = cache_get_or_set(
         settings.CACHE_SL_NOTIFICATION_TOTAL,
         lambda: (
             get_sl_notification_total(
@@ -105,7 +167,7 @@ def site(request):
         ),
     )
 
-    context['FAULTS_UNREVIEWED'] = cache.get_or_set(
+    context['FAULTS_UNREVIEWED'] = cache_get_or_set(
         settings.CACHE_UNREVIEWED_FAULT_COUNT,
         Fault.objects.unreviewed_count,
     )
@@ -116,7 +178,7 @@ def site(request):
         TestListInstance.objects.your_in_progress_count,
     )
 
-    cache.get_or_set(
+    cache_get_or_set(
         settings.CACHE_SERVICE_STATUS_COLOURS,
         lambda: {ses.name: ses.colour for ses in ServiceEventStatus.objects.all()}
     )
@@ -126,18 +188,18 @@ def site(request):
 
 def get_user_count(request, key, manager_method):
 
-    counts = cache.get(key)
+    counts = cache_get(key)
     if counts is None and hasattr(request, "user"):
         user_count = manager_method(request.user)
         counts = {request.user.pk: user_count}
-        cache.set(key, counts)
+        cache_set(key, counts)
     else:
         try:
             user_count = counts[request.user.pk]
         except KeyError:
             user_count = manager_method(request.user)
             counts[request.user.pk] = user_count
-            cache.set(key, counts)
+            cache_set(key, counts)
         except Exception:
             user_count = 0
 

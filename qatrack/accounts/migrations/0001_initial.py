@@ -6,7 +6,14 @@ from django.db import migrations
 
 def update_internal_pass(apps, schema):
     User = apps.get_model("auth", "User")
-    user = User.objects.get(username="QATrack+ Internal")
+    # The internal user is created by qa.0005. If those migrations were faked, or
+    # the user was deleted, there is no password to replace, so there is nothing
+    # to do here - a bare .get() used to stop the whole migrate with
+    # "__fake__.DoesNotExist" (issue #844). QATrack+ creates the user again the
+    # first time it needs it (qa.utils.get_internal_user).
+    user = User.objects.filter(username="QATrack+ Internal").first()
+    if user is None:
+        return
     from django.utils.crypto import get_random_string
     user.password = make_password(get_random_string(length=12))
     user.save()
