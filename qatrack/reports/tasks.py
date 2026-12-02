@@ -7,7 +7,11 @@ from django_q.tasks import schedule
 
 from qatrack.qatrack_core.email import send_email_to_users
 from qatrack.qatrack_core.tasks import (
+    claim_delivery,
+    delivery_key,
+    delivery_sent,
     qatrack_task_wrapper,
+    release_delivery,
     run_periodic_scheduler,
 )
 from qatrack.reports.models import ReportSchedule
@@ -57,7 +61,20 @@ def send_report(schedule_id, task_name=""):
         logger.info("Send of ReportSchedule %s requested, but no such ReportSchedule exists" % schedule_id)
         return
 
-    fname, attach = s.report.render(user=s.created_by)
+    # The task queue can hand this task out twice; only one copy sends (issue #919).
+    # Claimed before rendering, so a second copy doesn't build the report either.
+    key = delivery_key(__name__ + '.send_report', task_name)
+    if not claim_delivery(key):
+        logger.info(
+            "ReportSchedule %s for %s was already sent, or another worker is sending it", schedule_id, task_name
+        )
+        return
+
+    try:
+        fname, attach = s.report.render(user=s.created_by)
+    except Exception:
+        release_delivery(key)
+        raise
 
     try:
         send_email_to_users(
@@ -72,11 +89,13 @@ def send_report(schedule_id, task_name=""):
             attachments=[(fname, attach, CONTENT_TYPES[s.report.report_format])],
         )
         logger.info("Sent ReportSchedule %s (report %s) at %s" % (schedule_id, s.report_id, timezone.now()))
+        delivery_sent(key)
         try:
             Schedule.objects.get(name=task_name).delete()
         except:  # noqa: E722  # pragma: nocover
             logger.exception("Unable to delete Schedule.name = %s after successful send" % task_name)
     except:  # noqa: E722  # pragma: nocover
+        release_delivery(key)
         logger.exception(
             "Error sending email for ReportSchedule %s (report %s) at %s." % (schedule_id, s.report_id, timezone.now())
         )

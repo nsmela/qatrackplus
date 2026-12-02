@@ -963,6 +963,42 @@ class TestReportTasks(TestCase):
         assert self.schedule.last_sent >= now
         assert "QATrack+ Reports:" in mail.outbox[0].subject
 
+    def test_send_report_twice_for_the_same_time_sends_once(self):
+        """A second copy of the same scheduled task does nothing (issue #919)."""
+        name = "Send report %d 2026-12-02T07:00:00-05:00" % self.report.pk
+        tasks.send_report(self.schedule.pk, task_name=name)
+        tasks.send_report(self.schedule.pk, task_name=name)
+        assert len(mail.outbox) == 1
+
+    def test_a_second_copy_does_not_render_the_report(self):
+        name = "Send report %d 2026-12-02T07:00:00-05:00" % self.report.pk
+        tasks.send_report(self.schedule.pk, task_name=name)
+        with mock.patch.object(models.SavedReport, "render") as render:
+            tasks.send_report(self.schedule.pk, task_name=name)
+        render.assert_not_called()
+
+    def test_send_report_at_two_times_sends_twice(self):
+        tasks.send_report(self.schedule.pk, task_name="Send report 1 2026-12-02T07:00:00-05:00")
+        tasks.send_report(self.schedule.pk, task_name="Send report 1 2026-12-03T07:00:00-05:00")
+        assert len(mail.outbox) == 2
+
+    @override_settings(EMAIL_FAIL_SILENTLY=True)
+    def test_a_failed_send_is_retried_by_the_next_copy(self):
+        name = "Send report %d 2026-12-02T07:00:00-05:00" % self.report.pk
+        with mock.patch.object(tasks, "send_email_to_users", side_effect=ConnectionError("SMTP down")):
+            tasks.send_report(self.schedule.pk, task_name=name)
+        assert len(mail.outbox) == 0
+        tasks.send_report(self.schedule.pk, task_name=name)
+        assert len(mail.outbox) == 1
+
+    def test_a_failed_render_is_retried_by_the_next_copy(self):
+        name = "Send report %d 2026-12-02T07:00:00-05:00" % self.report.pk
+        with mock.patch.object(models.SavedReport, "render", side_effect=RuntimeError("render failed")):
+            with self.assertRaises(RuntimeError):
+                tasks.send_report(self.schedule.pk, task_name=name)
+        tasks.send_report(self.schedule.pk, task_name=name)
+        assert len(mail.outbox) == 1
+
     def test_send_report_non_existent(self):
         tasks.send_report(self.schedule.pk + 1)
         self.schedule.refresh_from_db()

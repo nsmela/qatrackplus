@@ -4,7 +4,7 @@ from functools import wraps
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
-from django.db import ProgrammingError, connection
+from django.db import IntegrityError, ProgrammingError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django_q.models import Schedule
@@ -27,6 +27,87 @@ def qatrack_task_wrapper(func):
         return func(*args, **kwargs)
 
     return wrapped
+
+
+# How long a finished delivery is remembered. A copy of a task can only turn up
+# while the original's occurrence is still queued, which is minutes, not days.
+DELIVERY_KEEP_DAYS = 30
+
+
+def _delivery_stale_after():
+    """How long a claim holds before another copy may take over.
+
+    The task queue stops any task that runs longer than Q_CLUSTER['timeout'], so
+    a claim older than that belongs to a copy that is no longer running - it was
+    stopped, or its worker died - and the delivery should not be lost with it.
+    """
+    timeout = getattr(settings, 'Q_CLUSTER', {}).get('timeout') or 300
+    return timezone.timedelta(seconds=timeout)
+
+
+def delivery_key(func_name, task_name):
+    """The key for one scheduled occurrence of one send function.
+
+    ``task_name`` already holds the object's id and the time it is due ("Send
+    report 3 2026-12-02T07:00:00-05:00"), but every kind of notice uses the same
+    "Send notification ..." wording, so the function name keeps them apart.
+    """
+    return ('%s|%s' % (func_name, task_name))[:255]
+
+
+def claim_delivery(key):
+    """Claim a scheduled delivery. True means send it; False means another copy has it.
+
+    False when the delivery has already been sent, or when another copy claimed
+    it recently and may still be sending it. A claim older than the task timeout
+    is taken over, since the copy that made it can no longer be running.
+
+    An empty key - a send started by hand rather than by the schedule - is
+    always True, as before.
+    """
+    from qatrack.qatrack_core.models import ScheduledDelivery
+
+    if not key:
+        return True
+
+    now = timezone.now()
+    with transaction.atomic():
+        delivery = ScheduledDelivery.objects.select_for_update().filter(key=key).first()
+        if delivery is None:
+            try:
+                with transaction.atomic():
+                    ScheduledDelivery.objects.create(key=key, claimed=now)
+            except IntegrityError:
+                # Another copy created the row between our read and our insert.
+                return False
+            return True
+
+        if delivery.sent or delivery.claimed > now - _delivery_stale_after():
+            return False
+
+        delivery.claimed = now
+        delivery.save(update_fields=['claimed'])
+        return True
+
+
+def delivery_sent(key):
+    """Record that a claimed delivery went out, and forget old ones."""
+    from qatrack.qatrack_core.models import ScheduledDelivery
+
+    if not key:
+        return
+    now = timezone.now()
+    ScheduledDelivery.objects.filter(key=key).update(sent=now)
+    ScheduledDelivery.objects.filter(claimed__lt=now - timezone.timedelta(days=DELIVERY_KEEP_DAYS)).delete()
+
+
+def release_delivery(key):
+    """Give up a claim after a failed send, so a later copy can try again."""
+    from qatrack.qatrack_core.models import ScheduledDelivery
+
+    if not key:
+        return
+    ScheduledDelivery.objects.filter(key=key, sent__isnull=True).delete()
 
 
 def _schedule_periodic_task(function, task_name, interval_min=None, next_run=None, schedule_type=Schedule.MINUTES):

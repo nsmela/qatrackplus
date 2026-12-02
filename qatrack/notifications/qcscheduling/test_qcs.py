@@ -376,6 +376,15 @@ class TestQCSchedulingEmails(TestCase):
         assert self.notice.last_sent >= now
         assert "QATrack+ QC Scheduling Notice:" in mail.outbox[0].subject
 
+    def test_send_notice_twice_for_the_same_time_sends_once(self):
+        """A second copy of the same scheduled task does nothing (issue #919)."""
+        self.notice.send_empty = True
+        self.notice.save()
+        name = "Send notification %d 2026-12-02T07:00:00-05:00" % self.notice.pk
+        tasks.send_scheduling_notice(self.notice.pk, task_name=name)
+        tasks.send_scheduling_notice(self.notice.pk, task_name=name)
+        assert len(mail.outbox) == 1
+
     def test_send_notice_no_send_empty(self):
         tasks.send_scheduling_notice(self.notice.pk)
         self.notice.refresh_from_db()

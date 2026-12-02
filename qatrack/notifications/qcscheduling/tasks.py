@@ -7,7 +7,13 @@ from django_q.tasks import schedule
 
 from qatrack.notifications.models import QCSchedulingNotice
 from qatrack.qatrack_core.email import send_email_to_users
-from qatrack.qatrack_core.tasks import run_periodic_scheduler
+from qatrack.qatrack_core.tasks import (
+    claim_delivery,
+    delivery_key,
+    delivery_sent,
+    release_delivery,
+    run_periodic_scheduler,
+)
 
 logger = logging.getLogger('django-q2')
 
@@ -58,6 +64,14 @@ def send_scheduling_notice(notice_id, task_name=""):
         logger.info("Send of QCSchedulingNotice %s requested, but no such QCSchedulingNotice exists" % notice_id)
         return
 
+    # The task queue can hand this task out twice; only one copy sends (issue #919).
+    key = delivery_key(__name__ + '.send_scheduling_notice', task_name)
+    if not claim_delivery(key):
+        logger.info(
+            "QCSchedulingNotice %s for %s was already sent, or another worker is sending it", notice_id, task_name
+        )
+        return
+
     try:
         send_email_to_users(
             recipients,
@@ -67,11 +81,13 @@ def send_scheduling_notice(notice_id, task_name=""):
             text_template="qcscheduling/email.txt",
         )
         logger.info("Sent QCSchedulingNotice %s at %s" % (notice_id, timezone.now()))
+        delivery_sent(key)
         try:
             Schedule.objects.get(name=task_name).delete()
         except:  # noqa: E722  # pragma: nocover
             logger.exception("Unable to delete Schedule.name = %s after successful send" % task_name)
     except:  # noqa: E722  # pragma: nocover
+        release_delivery(key)
         logger.exception("Error sending email for QCSchedulingNotice %s at %s." % (notice_id, timezone.now()))
 
         fail_silently = getattr(settings, "EMAIL_FAIL_SILENTLY", True)
