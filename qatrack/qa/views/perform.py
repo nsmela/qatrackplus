@@ -329,6 +329,28 @@ def cleanup_matplotlib():
         pass
 
 
+def upload_file_error(exc):
+    """The result to send back when the server can't save or read an uploaded file (issue #662).
+
+    This is nearly always a setup problem rather than a problem with the file: the
+    account QATrack+ runs as can't write to the media folder, often after a move to a
+    new server. A bare traceback, or "Server Error", leaves the person performing QC
+    with no idea what to ask for, so say what failed and who can fix it.
+    """
+    logger.exception("Could not save or read an uploaded file in %s", settings.MEDIA_ROOT)
+    message = _(
+        "The server could not save or read the uploaded file (%(error)s). This is usually a server setting, "
+        "not a problem with your file: please ask your QATrack+ administrator to check that the account "
+        "QATrack+ runs as can read and write its media folder."
+    ) % {'error': exc}
+    return {
+        'success': False,
+        'errors': [message],
+        'result': None,
+        'user_attached': [],
+    }
+
+
 class UploadHandler:
 
     def __init__(self, user, data, fp):
@@ -357,6 +379,8 @@ class UploadHandler:
                 self.handle_upload()
 
             results = self.run_calc()
+        except OSError as e:
+            results = upload_file_error(e)
         except Exception:
             msg = traceback.format_exc(limit=5, chain=True)
             results = {
@@ -498,6 +522,8 @@ class Upload(JSONResponseMixin, View):
                 self.handle_upload()
 
             resp = self.run_calc()
+        except OSError as e:
+            resp = self.render_json_response(upload_file_error(e))
         except Exception:
             msg = traceback.format_exc(limit=5, chain=True)
             results = {

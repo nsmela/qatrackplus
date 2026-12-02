@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import random
+from unittest import mock
 
 import django.forms
 from django.conf import settings
@@ -1745,6 +1746,61 @@ result = json.load(FILE)
         )
         data = json.loads(response.content.decode("UTF-8"))
         self.assertEqual(data["result"]["baz"]["baz1"], "test")
+
+    def test_unwritable_media_folder_gives_a_clear_error(self):
+        """A file the server can't save says so and who can fix it, not a traceback (issue #662)."""
+        denied = PermissionError(13, 'Permission denied', os.path.join(settings.MEDIA_ROOT, 'uploads', 'x.json'))
+        with mock.patch.object(Attachment.objects, 'create', side_effect=denied),                 self.assertLogs('qatrack', level='ERROR') as caught:
+            response = self.client.post(
+                self.url, {
+                    "test_id": self.test.pk,
+                    "upload": self.test_file,
+                    "meta": "{}",
+                    "unit_id": self.unit_test_info.unit.id,
+                    "test_list_id": self.test_list.id,
+                }
+            )
+        assert response.status_code == 200
+        data = json.loads(response.content.decode("UTF-8"))
+        assert data["success"] is False
+        assert "could not save or read the uploaded file" in data["errors"][0]
+        assert "Permission denied" in data["errors"][0]
+        assert "media folder" in data["errors"][0]
+        assert "Traceback" not in data["errors"][0]
+        assert any("Could not save or read an uploaded file" in line for line in caught.output)
+
+    def test_unreadable_file_on_reprocess_gives_the_same_error(self):
+        """Re-running a calculation reads the stored file back, which can fail the same way."""
+        user = User.objects.get(username="user")
+        attachment = Attachment.objects.create(attachment=self.test_file, label="x", created_by=user)
+        with mock.patch("builtins.open", side_effect=PermissionError(13, 'Permission denied')),                 self.assertLogs('qatrack', level='ERROR'):
+            response = self.client.post(
+                self.url, {
+                    "test_id": self.test.pk,
+                    "attachment_id": attachment.pk,
+                    "meta": "{}",
+                    "unit_id": self.unit_test_info.unit.id,
+                    "test_list_id": self.test_list.id,
+                }
+            )
+        data = json.loads(response.content.decode("UTF-8"))
+        assert "could not save or read the uploaded file" in data["errors"][0]
+
+    def test_upload_handler_gives_the_same_error(self):
+        """The API uploads through UploadHandler, so it gets the same message."""
+        data = {
+            'test_list_id': self.test_list.id,
+            'unit_id': self.unit_test_info.unit.id,
+            'test_id': self.test.pk,
+            'meta': {},
+            'comments': {},
+            'skips': {},
+        }
+        with mock.patch.object(Attachment.objects, 'create', side_effect=PermissionError(13, 'Permission denied')),                 self.assertLogs('qatrack', level='ERROR'):
+            handler = qatrack.qa.views.perform.UploadHandler(User.objects.get(username="user"), data, self.test_file)
+            results = handler.process()
+        assert results["success"] is False
+        assert "could not save or read the uploaded file" in results["errors"][0]
 
 
 class TestBaseEditTestListInstance(TestCase):

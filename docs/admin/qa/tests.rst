@@ -607,6 +607,17 @@ The upload test calculation procedure can return any JSON serializable object
 (number, string, list, dict etc) and then (optionally) other composite tests
 can make use of the returned results. An example of this is given below.
 
+.. note::
+
+    Uploaded files are saved in QATrack+'s media folder (the ``MEDIA_ROOT``
+    setting), so the account QATrack+ runs as needs permission to read and write
+    it. If it can't, the upload button turns red, and hovering over it explains
+    that *the server could not save or read the uploaded file*. This happens most
+    often after QATrack+ moves to a new server or a new service account: check
+    that account's permissions on the media folder, and on the temporary folder
+    used for large uploads (``FILE_UPLOAD_TEMP_DIR``, or the system's temporary
+    folder if that isn't set).
+
 
 Example Text File Upload
 ~~~~~~~~~~~~~~~~~~~~~~~~

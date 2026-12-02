@@ -1,0 +1,1 @@
+* **QC**: When an upload test's file can't be saved or read on the server, the error now says so and suggests asking your QATrack+ administrator to check the media folder's permissions, instead of showing a bare "Server Error" or a traceback. This most often happens after QATrack+ moves to a new server ([#662](https://github.com/qatrackplus/qatrackplus/issues/662)).

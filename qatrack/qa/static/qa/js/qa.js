@@ -749,12 +749,22 @@ require(['jquery', 'lodash', 'moment', 'dropzone', 'autosize', 'cheekycheck', 'i
             self.dropzone.on('error', function(file, data) {
                 processing_off();
                 var btn_txt, tool_tip;
-                if (!data || !file){
-                    btn_txt = "Server Error";
-                    tool_tip = "Server Error";
-                }else if (file.xhr && file.xhr.status === 413){
+                var status = file && file.xhr ? file.xhr.status : null;
+                if (status === 413){
                     btn_txt = "File too large";
                     tool_tip = "You may need to increase the maximum request size on your server";
+                }else if (status === 0){
+                    btn_txt = "Upload failed";
+                    tool_tip = "No response from the server. Check your network connection and try again.";
+                }else if (!data || !file || status >= 500 || (typeof data === "string" && data.trim().charAt(0) === "<")){
+                    // The server failed before QATrack+ could send a proper error
+                    // back (an empty reply, or a whole HTML error page). Say where to
+                    // look rather than just "Server Error" (issue #662).
+                    btn_txt = "Server Error";
+                    tool_tip = "The server could not process this upload" + (status ? " (HTTP " + status + ")" : "") +
+                        ". Please ask your QATrack+ administrator to check the server's error log. A common cause " +
+                        "is that the account QATrack+ runs as cannot write to its media folder or to the " +
+                        "temporary folder used for uploads.";
                 }else{
                     btn_txt = data;
                     tool_tip = data;
