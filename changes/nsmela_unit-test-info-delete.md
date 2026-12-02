@@ -1,0 +1,1 @@
+* **QC**: Deleting a unit's test assignment (a *Unit Test Info*) now deletes its reference and tolerance change history too, instead of refusing with an error. An assignment with recorded results still can't be deleted, so no measured data is lost ([#557](https://github.com/qatrackplus/qatrackplus/issues/557)).

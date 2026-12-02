@@ -1495,7 +1495,7 @@ class UnitTestInfo(models.Model):
 class UnitTestInfoChange(models.Model):
     id = models.AutoField(primary_key=True, verbose_name=("ID"))
 
-    unit_test_info = models.ForeignKey(UnitTestInfo, verbose_name=_l("Unit Test Info"), on_delete=models.PROTECT)
+    unit_test_info = models.ForeignKey(UnitTestInfo, verbose_name=_l("Unit Test Info"), on_delete=models.CASCADE)
     reference = models.ForeignKey(
         Reference,
         verbose_name=_l("Old Reference"),

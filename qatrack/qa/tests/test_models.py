@@ -9,6 +9,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db.models import ProtectedError
 from django.db.utils import IntegrityError
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -634,6 +635,31 @@ class TestUnitTestInfo(TestCase):
         # test returns correct number of results
         limited = [(x[0].replace(second=0, microsecond=0), x[1], x[2], x[3]) for x in self.uti.get_history(number=2)]
         self.assertListEqual(sorted_hist[-2:], limited)
+
+    def _record_change(self):
+        return models.UnitTestInfoChange.objects.create(
+            unit_test_info=self.uti,
+            reference=None,
+            reference_changed=True,
+            tolerance=None,
+            tolerance_changed=False,
+            comment='New reference',
+            changed_by=utils.create_user(uname='physicist'),
+        )
+
+    def test_delete_takes_its_change_history_with_it(self):
+        """Deleting a UnitTestInfo removes its reference/tolerance change history (issue #557)."""
+        change = self._record_change()
+        self.uti.delete()
+        assert not models.UnitTestInfoChange.objects.filter(pk=change.pk).exists()
+
+    def test_delete_still_refused_once_results_exist(self):
+        """Recorded results keep protecting a UnitTestInfo, so no measured history can go."""
+        self._record_change()
+        utils.create_test_instance(self.tli, unit_test_info=self.uti)
+        with self.assertRaises(ProtectedError):
+            self.uti.delete()
+        assert models.UnitTestInfoChange.objects.filter(unit_test_info=self.uti).exists()
 
     def test_add_to_cycle(self):
         models.UnitTestInfo.objects.all().delete()
