@@ -1,13 +1,16 @@
 """Guard tests for how the Import Test Pack page shows a pack's contents.
 
 A .tpk file comes from outside the site, so its names and descriptions are
-untrusted. testpack-import.js lists them with DataTables, which writes cell data
-into the page as HTML unless a column ``render`` function escapes it.
+untrusted. testpack-import.js lists them with DataTables, which puts cell data
+into the page as HTML (the cell itself, and its search index) unless a column
+``render`` function escapes it.
 
 These tests read the script's source; there is no JavaScript engine here to run
-it. They catch the escaping being dropped, or the description column moving out
-from under its renderer. Whether the escaping works in a browser is checked by
-``TestTestPackImportShowsTextNotMarkup`` in test_selenium.py (``--run-selenium``).
+it, so they check how it is put together: every column has a renderer, the
+renderers escape both the value shown and the value DataTables searches, and the
+description column still lines up with the template. Whether the escaping works
+in a browser is checked by ``TestTestPackImportShowsTextNotMarkup`` in
+test_selenium.py (``--run-selenium``).
 """
 
 import os
@@ -41,23 +44,37 @@ class TestTestPackImportEscaping(SimpleTestCase):
         defs = re.search(r'columnDefs:\s*\[(.*?)\n\s*\],', self.source, re.S)
         self.assertIsNotNone(defs, 'the test pack tables have no columnDefs')
         defs = defs.group(1)
-        self.assertRegex(defs, r'targets:\s*"_all",\s*render:\s*renderText')
-        self.assertRegex(defs, r'targets:\s*descriptionColumns\[tables\[i\]\],\s*render:\s*renderDescription')
+        self.assertRegex(defs, r'targets:\s*["\']_all["\'],\s*render:\s*renderText\b')
+        self.assertRegex(defs, r'targets:\s*descriptionColumns\[tables\[i\]\],\s*render:\s*renderDescription\b')
         # The catch-all has to come last: DataTables lets the first match win
         self.assertLess(defs.index('renderDescription'), defs.index('renderText'))
 
-    def test_renderers_escape_display_text(self):
-        """Both renderers coerce to a string and escape it before display."""
-        for name in ('renderText', 'renderDescription'):
-            body = _function_body(self.source, name)
-            self.assertIn('type === "display"', body, name)
-            self.assertRegex(body, r'escapeHtml\(asText\(data\)', name)
+    def test_display_and_filter_both_get_escaped_text(self):
+        """DataTables writes both the "display" and the "filter" value as HTML.
 
+        The filter value goes through a detached element's innerHTML whenever it
+        contains "&", so escaping only "display" is not enough.
+        """
+        body = _function_body(self.source, 'textForType')
+        branch = re.search(r'if\s*\(([^)]*)\)\s*\{\s*return\s+escapeHtml\(text\);', body)
+        self.assertIsNotNone(branch, 'textForType() does not start by escaping')
+        self.assertIn('"display"', branch.group(1))
+        self.assertIn('"filter"', branch.group(1))
+
+        # Both renderers turn the value into a string before it gets there
+        for name in ('renderText', 'renderDescription'):
+            self.assertRegex(
+                _function_body(self.source, name), r'return textForType\((stripTags\()?asText\(data\)', name
+            )
         self.assertIn('String(value)', _function_body(self.source, 'asText'))
 
+    def test_escape_html_replaces_ampersands_first(self):
+        """escapeHtml covers all five characters, with & first so entities are not escaped twice."""
         escape = _function_body(self.source, 'escapeHtml')
-        for char, entity in (('&', '&amp;'), ('<', '&lt;'), ('>', '&gt;'), ('"', '&quot;'), ("'", '&#39;')):
-            self.assertIn('"%s"' % entity, escape, 'escapeHtml does not escape %s' % char)
+        replaced = re.findall(r'\.replace\(/(.)/g,\s*"(&[#\w]+;)"\)', escape)
+        expected = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}
+        self.assertEqual(dict(replaced), expected, escape)
+        self.assertEqual(replaced[0][0], '&', escape)
 
     def test_description_columns_match_the_template(self):
         """descriptionColumns points at each table's Description header in import.html."""
@@ -73,7 +90,11 @@ class TestTestPackImportEscaping(SimpleTestCase):
             headers = re.findall(r'<th>\{% trans "([^"]+)" %\}</th>', thead.group(1))
             self.assertEqual(headers.index('Description'), index, table)
 
-    def test_no_other_route_into_the_page_as_html(self):
-        """Rows go in one place only, and nothing writes pack data with jQuery's .html()."""
+    def test_rows_go_in_through_the_renderers_only(self):
+        """The script's own writes: one place adds rows, and nothing uses jQuery's .html().
+
+        This covers only testpack-import.js itself. DataTables' internal HTML
+        writes are covered by the renderer tests above.
+        """
         self.assertEqual(len(re.findall(r'\.row\.add\(|\.rows\.add\(', self.source)), 1)
         self.assertNotRegex(self.source, r'\.html\(')

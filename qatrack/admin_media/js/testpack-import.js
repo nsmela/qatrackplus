@@ -43,12 +43,16 @@ var dataTablesLanguage = {
 };
 
 // A test pack is a file someone sent you, so nothing in it can be trusted.
-// DataTables writes each cell's data into the page as HTML, which would let a
-// name or description written as markup run script on this page. These render
-// functions show every value as plain text instead. They only change what is
-// displayed: sorting, searching and the hidden key column the form posts back
-// all still see the original values.
+// DataTables puts cell data into the page as HTML in two places: the cell
+// itself ("display"), and the search index ("filter"), which it decodes by
+// setting innerHTML on a detached element - an <img onerror> fires there too.
+// So the render functions below hand DataTables escaped text for both. Escaped
+// text decodes back to the same characters, so search still matches what is
+// shown. Sorting and type detection never touch the page and get plain text.
+// Anything else (the API's own reads, such as the keys the form posts back)
+// gets the pack's value unchanged.
 function escapeHtml(text){
+    // & first, so the entities added after it are not escaped a second time
     return text
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
@@ -58,20 +62,37 @@ function escapeHtml(text){
 }
 
 // String() first: a crafted pack can give an array or object where a string
-// belongs, and the browser would turn that into its unescaped text later.
+// belongs, and DataTables would turn that into its unescaped text later.
 function asText(value){
     return value === null || value === undefined ? "" : String(value);
 }
 
-function renderText(data, type){
-    return type === "display" ? escapeHtml(asText(data)) : data;
+// Roughly Django's striptags, which the Export Test Pack page uses: removes
+// tags and comments, but leaves a "<" that does not start a tag, so
+// "Dose < 2% and output > 1%" survives. It is for looks only; the text is
+// still escaped afterwards, so a tag this misses is shown, never run.
+function stripTags(text){
+    return text.replace(/<!--[\s\S]*?-->|<\/?[a-zA-Z][^>]*>/g, "");
 }
 
-// Descriptions are HTML written by the exporting site's staff. Show them the
-// way the Export Test Pack page does (Django's striptags, then escaped): the
-// tags removed, and what is left shown as text.
+function textForType(text, type, data){
+    if (type === "display" || type === "filter"){
+        return escapeHtml(text);
+    }
+    if (type === "sort" || type === "type"){
+        return text;
+    }
+    return data;
+}
+
+function renderText(data, type){
+    return textForType(asText(data), type, data);
+}
+
+// Descriptions are HTML written by the exporting site's staff. Show them as
+// the Export Test Pack page does: tags removed, what is left shown as text.
 function renderDescription(data, type){
-    return type === "display" ? escapeHtml(asText(data).replace(/<[^>]*>/g, "")) : data;
+    return textForType(stripTags(asText(data)), type, data);
 }
 
 // Column 0 is the hidden object key; the description is the last column

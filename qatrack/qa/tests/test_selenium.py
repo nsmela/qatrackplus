@@ -1418,39 +1418,49 @@ class TestTestPackImportShowsTextNotMarkup(BaseQATests):
     """A test pack's names and descriptions must not run as HTML on the import page.
 
     A .tpk is a file an admin receives from somewhere else, so its contents are
-    untrusted. The import page lists what is in it with DataTables, which writes
-    cell data into the page as HTML, so an image tag with an onerror handler in
-    a test's name used to run its script as soon as the file was chosen.
+    untrusted. The import page lists what is in it with DataTables, which puts
+    cell data into the page as HTML in two places: the cell itself, and the
+    search index, which it decodes through a detached element's innerHTML
+    whenever a value contains "&". An image tag with an onerror handler in a
+    test's name used to run as soon as the file was chosen.
 
     This calls the page's own loadTestPack() with a crafted pack rather than
     going through the file picker: that is the code that builds the tables, and
-    it keeps the test free of temporary files. It checks every cell node
-    DataTables made, the hidden key column included - a detached cell still
-    loads an <img>, so its onerror would still fire.
+    it keeps the test free of temporary files.
+
+    Each payload's onerror counts itself in window.tpkInjected. Image errors
+    arrive after the script that made the image has finished, so the count is
+    read only once a control image with the same address has failed too.
     """
 
-    MARKUP = '<img src="x" onerror="window.tpkInjected = true">'
+    ONERROR = 'window.tpkInjected = (window.tpkInjected || 0) + 1'
+    # A plain tag, for the cells
+    PLAIN = '<img src="x" onerror="%s">' % ONERROR
+    # With "&", so the search index decodes it. A list makes DataTables treat
+    # the column as plain strings, so its own tag stripping is skipped.
+    IN_A_LIST = [PLAIN + ' & co']
+    # U+2028 inside the tag: DataTables strips tags with /<.*?>/, and "." does
+    # not match it, while the HTML parser still builds the tag
+    LINE_SEPARATOR = '<img src="x" title=" " onerror="%s"> & co' % ONERROR
 
     def build_pack(self):
         def entry(key, **fields):
             return json.dumps({'key': key, 'object': {'fields': fields}})
 
-        markup = self.MARKUP
+        def test(key, name, description):
+            return entry(key, name=name, category=[name], type=models.SIMPLE, description=description)
+
         return {
             'meta': {'version': '4.0.0', 'name': 'pack', 'contact': 'someone', 'description': 'pack'},
             'objects': {
                 'tests': [
-                    entry(
-                        markup,
-                        name=markup,
-                        category=[markup],
-                        type=models.SIMPLE,
-                        description='<p>Check the <b>output</b></p>' + markup,
-                    )
+                    test(self.PLAIN, self.PLAIN, '<p>Check the <b>output</b></p>' + self.PLAIN),
+                    test(self.IN_A_LIST, self.IN_A_LIST, self.IN_A_LIST),
+                    test(self.LINE_SEPARATOR, self.LINE_SEPARATOR, self.LINE_SEPARATOR),
+                    test('dose', 'R&D dose', '<p>Dose < 2% and output > 1%</p>'),
                 ],
-                # A list where a string belongs must not slip past the escaping
-                'testlists': [entry('tl', name=[markup], description=markup)],
-                'testlistcycles': [entry('cycle', name=markup, description=None)],
+                'testlists': [entry(self.IN_A_LIST, name=self.IN_A_LIST, description=self.LINE_SEPARATOR)],
+                'testlistcycles': [entry(self.LINE_SEPARATOR, name=self.LINE_SEPARATOR, description=None)],
             },
         }
 
@@ -1466,35 +1476,70 @@ class TestTestPackImportShowsTextNotMarkup(BaseQATests):
             'the test pack tables to be set up',
         )
 
-        result = self.driver.execute_script(
+        result = self.driver.execute_async_script(
             """
+            var done = arguments[arguments.length - 1];
+            window.tpkInjected = 0;
             loadTestPack(arguments[0]);
+
             var out = {images: 0, rows: {}, keys: {}};
             ['tests', 'testlists', 'testlistcycles'].forEach(function (name) {
                 var table = jQuery('#' + name + '-table').DataTable();
+                // Every cell node, the hidden key column's detached cells included
                 table.cells().nodes().each(function (td) {
                     out.images += td.querySelectorAll('img').length;
                 });
                 out.rows[name] = Array.prototype.map.call(
-                    document.querySelectorAll('#' + name + '-table tbody tr:first-child td'),
-                    function (td) { return td.textContent; }
+                    document.querySelectorAll('#' + name + '-table tbody tr'),
+                    function (tr) {
+                        return Array.prototype.map.call(tr.cells, function (td) { return td.textContent; });
+                    }
                 );
-                out.keys[name] = table.column(0).data().toArray();
+                // What the page posts back (see setSelected)
+                out.keys[name] = table.rows().data().pluck(0).toArray();
             });
-            out.injected = window.tpkInjected === true;
-            return out;
+
+            var tests = jQuery('#tests-table').DataTable();
+            // A search only applies once the table is drawn
+            tests.search('R&D').draw();
+            out.searchAmpersand = tests.rows({search: 'applied'}).count();
+            tests.search('Dose < 2%').draw();
+            out.searchLessThan = tests.rows({search: 'applied'}).count();
+            tests.search('').draw();
+
+            var control = new Image();
+            control.onerror = control.onload = function () {
+                setTimeout(function () {
+                    out.injected = window.tpkInjected;
+                    done(out);
+                }, 500);
+            };
+            control.src = 'x';
             """,
             self.build_pack(),
         )
 
         assert result['images'] == 0, 'markup from the test pack was turned into elements: %r' % result
-        assert not result['injected'], result
+        assert result['injected'] == 0, 'markup from the test pack ran: %r' % result
 
-        # What the pack said is shown literally, with descriptions' tags removed
+        # What the pack said is shown as text, with descriptions' tags removed
         # as on the Export Test Pack page ...
-        assert result['rows']['tests'] == [self.MARKUP, self.MARKUP, 'Simple Numerical', 'Check the output'], result
-        assert result['rows']['testlists'] == [self.MARKUP, ''], result
-        assert result['rows']['testlistcycles'] == [self.MARKUP, ''], result
+        listed = self.IN_A_LIST[0]
+        expected = [
+            [self.PLAIN, self.PLAIN, 'Simple Numerical', 'Check the output'],
+            [listed, listed, 'Simple Numerical', ' & co'],
+            [self.LINE_SEPARATOR, self.LINE_SEPARATOR, 'Simple Numerical', ' & co'],
+            ['R&D dose', 'R&D dose', 'Simple Numerical', 'Dose < 2% and output > 1%'],
+        ]
+        assert sorted(result['rows']['tests']) == sorted(expected), result
+        assert result['rows']['testlists'] == [[listed, ' & co']], result
+        assert result['rows']['testlistcycles'] == [[self.LINE_SEPARATOR, '']], result
 
-        # ... and the keys the form posts back are untouched
-        assert result['keys']['tests'] == [self.MARKUP], result
+        # ... search still matches what is shown ...
+        assert result['searchAmpersand'] == 1, result
+        assert result['searchLessThan'] == 1, result
+
+        # ... and the keys the form posts back are the pack's own
+        assert sorted(result['keys']['tests'], key=json.dumps) == sorted(
+            [self.PLAIN, self.IN_A_LIST, self.LINE_SEPARATOR, 'dose'], key=json.dumps
+        ), result
