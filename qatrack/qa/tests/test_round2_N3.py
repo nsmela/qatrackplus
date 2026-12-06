@@ -12,7 +12,7 @@ class TestHoveredRowGreyContrast(SimpleTestCase):
     WHITE, ROW_HOVER = '#ffffff', '#f5f7fa'
 
     # text that sits in a `.tlb-table tbody tr` (test rows and sublist table rows)
-    HOVERED_ROW_TEXT = ('.tl-machine-unused', '.tl-machine-hint', '.tl-empty-sublist-msg')
+    HOVERED_ROW_TEXT = ('.tl-machine-unused', '.tl-machine-hint', '.tlb-table tbody td.tl-empty-sublist-msg')
     # icon-only rules in the same rows: non-text contrast, 3:1
     HOVERED_ROW_ICONS = ('.tl-drag-handle', '.tl-test-desc > i', '.tl-cell-actions .tl-action-icon',
                          '.tl-lock-icon', '.tl-caret-icon', '.tl-editlink')

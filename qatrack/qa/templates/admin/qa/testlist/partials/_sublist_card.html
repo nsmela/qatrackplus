@@ -36,9 +36,13 @@
       {% endif %}
 
       <div class="tl-sublist-header" data-sublist-description="{{ sublist_meta.child_description }}">
+        {# "change and not has_change_permission": the change form for a view-only user. The admin #}
+        {# views that render this card for the builder pass neither, so their cards stay editable. #}
+        {% if not change or has_change_permission %}
         <div class="tl-sublist-drag-handle tl-drag-handle" title="{% trans "Drag to reorder" %}">
           <i class="fa fa-bars" aria-hidden="true"></i>
         </div>
+        {% endif %}
         <button type="button" class="tl-sublist-toggle-btn" title="{% trans "Show or Hide Tests" %}"
                 aria-label="{% blocktrans with name=sublist_meta.child_name %}Show or hide the tests in {{ name }}{% endblocktrans %}"
                 aria-expanded="false">
@@ -53,17 +57,19 @@
         <div class="tl-sublist-actions">
           <label class="tl-sublist-outline" for="id_{{ prefix }}-{{ index }}-outline"
                  title="{% trans "Draws a box around this sublist's tests on the Perform QC page, with the sublist's name and description as its heading." %}">
-            <input type="checkbox" name="{{ prefix }}-{{ index }}-outline" id="id_{{ prefix }}-{{ index }}-outline" class="tl-sublist-outline-checkbox" {% if sublist_meta.outline %}checked{% endif %}>
+            <input type="checkbox" name="{{ prefix }}-{{ index }}-outline" id="id_{{ prefix }}-{{ index }}-outline" class="tl-sublist-outline-checkbox" {% if sublist_meta.outline %}checked{% endif %}{% if change and not has_change_permission %} disabled{% endif %}>
             {% trans "Outline on Perform QC page" %}
           </label>
           <a href="{{ sublist_meta.edit_url }}" target="_blank" class="tl-btn-sublist" title="{% trans "Edit this sublist on its own page, in a new tab" %}">
             <i class="fa fa-pencil-square-o" aria-hidden="true"></i> {% trans "Edit" %}
           </a>
+          {% if not change or has_change_permission %}
           <button type="button" class="tl-btn-sublist tl-btn-change-sublist"
                   data-index="{{ index }}" aria-haspopup="dialog"
                   title="{% trans "Swap for a different sublist" %}">
             <i class="fa fa-exchange" aria-hidden="true"></i> {% trans "Change" %}
           </button>
+          {% endif %}
           {# a saved sublist row is only deleted on save with the inline's delete permission; a new one can always go #}
           {% if can_remove or not inline_admin_form.original and not sublist_meta.sublist_pk %}
           <button type="button" class="tl-btn-sublist tl-btn-remove-sublist" title="{% trans "Remove this sublist from this test list" %}">

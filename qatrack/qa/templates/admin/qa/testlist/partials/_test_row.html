@@ -8,7 +8,11 @@
     {# a row the user removed before a failed save: hidden exactly as the Remove button leaves it #}
     {% if inline_admin_form.form.DELETE.value %}style="opacity: 0; display: none;"{% endif %}>
   <td class="tl-cell-drag">
+    {# "change and not has_change_permission": the change form for a view-only user. The admin #}
+    {# views that render this row for the builder pass neither, so their rows stay editable. #}
+    {% if not change or has_change_permission %}
     <i class="fa fa-bars tl-drag-handle" title="{% trans "Drag to reorder" %}" aria-hidden="true"></i>
+    {% endif %}
     {# Django formset hidden inputs #}
     {% if inline_admin_form %}
       {# the row's `-id` input, rendered once (always: without it a saved row would save as a new one) #}
@@ -71,13 +75,14 @@
       <i class="fa fa-pencil" aria-hidden="true"></i>
     </a>
     {# matches testlist_duplicate_test: add tests, and view the source test the way the Test admin allows #}
-    {% if perms.qa.add_test and perms.qa.view_test or perms.qa.add_test and perms.qa.change_test %}
+    {# (it also adds the copy to this list, so not for a view-only user of the list) #}
+    {% if not change or has_change_permission %}{% if perms.qa.add_test and perms.qa.view_test or perms.qa.add_test and perms.qa.change_test %}
     <button type="button" class="tl-action-icon tl-duplicate-test-btn" data-test-id="{{ test_meta.id }}"
             title="{% trans "Duplicate Test" %}"
             aria-label="{% blocktrans with name=test_name %}Duplicate {{ name }}{% endblocktrans %}" aria-haspopup="dialog">
       <i class="fa fa-clone" aria-hidden="true"></i>
     </button>
-    {% endif %}
+    {% endif %}{% endif %}
     {# a saved row is only deleted on save with the inline's delete permission; a row added since loading can always go #}
     {% if can_remove or not inline_admin_form.original %}
     <button type="button" class="tl-action-icon tl-delete-test-btn"

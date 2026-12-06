@@ -1227,7 +1227,8 @@ a.tl-btn-sublist:hover {
   background: #f5f7fa;
 }
 
-.tl-cell-lock {
+/* Scoped like `.tlb-table tbody td` above, so this cell's own colour and size win over it. */
+.tlb-table tbody td.tl-cell-lock {
   width: 36px;
   text-align: center;
   padding-right: 0 !important;
@@ -1243,8 +1244,9 @@ a.tl-btn-sublist:hover {
   color: #6d7787;
 }
 
-/* Sits in a sublist table row that turns #f5f7fa on hover: #5f6773 is 5.33:1 there */
-.tl-empty-sublist-msg {
+/* Sits in a sublist table row that turns #f5f7fa on hover: #5f6773 is 5.33:1 there.
+   Scoped like `.tlb-table tbody td` above, or that rule's colour, size and padding win. */
+.tlb-table tbody td.tl-empty-sublist-msg {
   padding: 16px 14px;
   color: #5f6773;
   font-style: italic;
@@ -1282,7 +1284,7 @@ a.tl-btn-sublist:hover {
   .tl-type-chip { white-space: normal; }
   .tl-cell-type-value { max-width: 150px; }
   .tl-cell-reftol { min-width: 120px; }
-  .tl-th-lock, .tl-cell-lock { padding-left: 4px; }
+  .tlb-table thead th.tl-th-lock, .tlb-table tbody td.tl-cell-lock { padding-left: 4px; }
   /* Two icons per line instead of three in a row */
   .tl-cell-actions {
     white-space: normal;
@@ -1307,8 +1309,9 @@ a.tl-btn-sublist:hover {
 @container tlb-table (max-width: 560px) {
   .tlb-table thead th { padding: 7px 4px; }
   .tlb-table tbody td { padding: 8px 4px; }
+  /* the lock cell is scoped as its base rule is, or that rule's 36px wins */
   .tl-th-drag, .tl-th-lock,
-  .tl-cell-drag, .tl-cell-lock { width: 24px; }
+  .tl-cell-drag, .tlb-table tbody td.tl-cell-lock { width: 24px; }
   .tl-th-test { min-width: 88px; }
   .tl-cell-test { min-width: 80px; }
   .tl-cat-pill,
@@ -1348,6 +1351,8 @@ a.tl-btn-sublist:hover {
 @container tlb-table (max-width: 420px) {
   .tlb-table thead th { padding: 7px 3px; }
   .tlb-table tbody td { padding: 8px 3px; }
+  /* the lock column's 4px (900px step above) is scoped, so it is narrowed here too */
+  .tlb-table thead th.tl-th-lock, .tlb-table tbody td.tl-cell-lock { padding-left: 3px; }
   .tl-th-test { min-width: 76px; }
   .tl-cell-test { min-width: 70px; }
   .tl-cat-pill,
@@ -1774,6 +1779,46 @@ ul.messagelist li.error {
   padding: 8px 12px;
   border-radius: 0;
   margin-bottom: 16px;
+}
+/* Details card for a view-only user: each field's saved value as text (no inputs). */
+.tl-details-readonly .tl-readonly-label { font-size: 13px; font-weight: 600; color: #555; }
+.tl-details-readonly .tl-readonly-value { font-size: 14px; line-height: 1.5; color: #333; overflow-wrap: anywhere; }
+.tl-details-readonly .field-slug .tl-readonly-value,
+.tl-details-readonly .field-javascript .tl-readonly-value { font-family: Menlo, Consolas, monospace; font-size: 13px; }
+.tl-details-readonly .tl-readonly-empty { color: #6b6b6b; font-style: italic; }
+/* Formset-level errors of the Tests & Sublists builder, between its header and the
+   table: the .errornote banner's colours, with the error icon of .tl-machine-error. */
+.tl-formset-errors {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 12px 0;
+  padding: 8px 12px;
+  background: #fbe9e7;
+  border: 1px solid #e8c4be;
+  border-left: 3px solid #dd4b39;
+  color: #333;
+  font-size: 14px;
+}
+.tl-formset-errors .fa {
+  color: #c0392b;
+  margin-top: 3px;
+}
+.tl-formset-errors ul.errorlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: #333;
+}
+.tl-formset-errors ul.errorlist li {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: #333;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 {% include "admin/qa/shared/_changelist_css.html" %}
@@ -4090,21 +4135,21 @@ ul.messagelist li.error {
     var container = document.getElementById("tl-preview-container");
     if (!container) { return; }
 
-    var nameInput = document.getElementById("id_name");
-    var nameVal = nameInput ? nameInput.value.trim() : "";
+    // The field's input, or (a view-only user's page has no inputs) its saved value as
+    // typed, from the read-only card's data-raw-* attribute (newlines kept)
+    function detailValue(name) {
+      var input = document.getElementById("id_" + name);
+      if (input) { return input.value.trim(); }
+      var card = document.querySelector("#tl-details-card.tl-details-readonly");
+      return card ? (card.getAttribute("data-raw-" + name) || "").trim() : "";
+    }
+
+    var nameVal = detailValue("name");
     if (!nameVal) { nameVal = gettext("Untitled Test List"); }
-
-    var slugInput = document.getElementById("id_slug");
-    var slugVal = slugInput ? slugInput.value.trim() : "";
-
-    var descInput = document.getElementById("id_description");
-    var descVal = descInput ? descInput.value.trim() : "";
-
-    var warnInput = document.getElementById("id_warning_message");
-    var warnVal = warnInput ? warnInput.value.trim() : "";
-
-    var jsInput = document.getElementById("id_javascript");
-    var jsVal = jsInput ? jsInput.value.trim() : "";
+    var slugVal = detailValue("slug");
+    var descVal = detailValue("description");
+    var warnVal = detailValue("warning_message");
+    var jsVal = detailValue("javascript");
 
     var html = '<div class="tl-preview-banner">' +
       '<i class="fa fa-eye" aria-hidden="true"></i> ' +
