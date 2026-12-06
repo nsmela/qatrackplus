@@ -167,6 +167,10 @@ class TestIdParam(TestCase):
                 self.assertIsNone(qa_admin._int_param(raw))
         self.assertEqual(qa_admin._int_param('12'), 12)
         self.assertEqual(qa_admin._int_param(12), 12)
+        # ints from a form's cleaned value or a saved row: negative ones aren't ids either
+        self.assertIsNone(qa_admin._int_param(-1))
+        self.assertEqual(qa_admin._int_param(-1, 0), 0)
+        self.assertIsNone(qa_admin._id_param(-1, qa_models.Test))
 
     def test_bounded_by_the_databases_column_range(self):
         """PostgreSQL's integer primary keys stop at 2**31 - 1; a larger id is not found, not a DataError."""
@@ -327,3 +331,159 @@ class TestModuleLevelLabelsAreLazy(TestCase):
             self.assertEqual(str(qa_admin.ActiveUnitTestInfoFilter.title), "Affectations d'unités actives")
             names = [str(name) for name, opts in qa_admin.UnitTestInfoAdmin.fieldsets if name is not None]
         self.assertEqual(names, ['Référence et tolérance', 'Historique'])
+
+
+class TestTestListFormRejectsBadPostedIds(TestCase):
+    """The change form's whole-list checks skip ids that can't exist; the row's own field reports them."""
+
+    def setUp(self):
+        create_user(is_superuser=True, uname='user', pwd='pwd')
+        self.client.login(username='user', password='pwd')
+        self.tl = qa_utils.create_test_list(name='Posted ids')
+        self.test = qa_utils.create_test(name='posted test')
+        self.membership = qa_utils.create_test_list_membership(test_list=self.tl, test=self.test, order=0)
+        self.child = qa_utils.create_test_list(name='Posted child')
+        qa_utils.create_test_list_membership(test_list=self.child, test=qa_utils.create_test(name='child test'))
+        self.sublist = qa_utils.create_sublist(parent_test_list=self.tl, child_test_list=self.child, order=1)
+        self.url = reverse('admin:qa_testlist_change', args=(self.tl.pk,))
+
+    def _post_data(self, **extra):
+        data = {
+            'name': self.tl.name,
+            'slug': self.tl.slug,
+            'description': '',
+            'warning_message': '',
+            'javascript': '',
+            'attachment_set-TOTAL_FORMS': 0,
+            'attachment_set-INITIAL_FORMS': 0,
+            'attachment_set-MIN_NUM_FORMS': 0,
+            'attachment_set-MAX_NUM_FORMS': 1000,
+            'testlistmembership_set-TOTAL_FORMS': 1,
+            'testlistmembership_set-INITIAL_FORMS': 1,
+            'testlistmembership_set-MIN_NUM_FORMS': 0,
+            'testlistmembership_set-MAX_NUM_FORMS': 1000,
+            'testlistmembership_set-0-id': self.membership.pk,
+            'testlistmembership_set-0-test_list': self.tl.pk,
+            'testlistmembership_set-0-test': self.test.pk,
+            'testlistmembership_set-0-order': 0,
+            'children-TOTAL_FORMS': 1,
+            'children-INITIAL_FORMS': 1,
+            'children-MIN_NUM_FORMS': 0,
+            'children-MAX_NUM_FORMS': 1000,
+            'children-0-id': self.sublist.pk,
+            'children-0-parent': self.tl.pk,
+            'children-0-child': self.child.pk,
+            'children-0-order': 1,
+        }
+        data.update(extra)
+        return data
+
+    def _assert_rerendered_with_error(self, field, value):
+        resp = self.client.post(self.url, self._post_data(**{field: value}))
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.context['errors'])
+        self.membership.refresh_from_db()
+        self.sublist.refresh_from_db()
+        self.assertEqual((self.membership.test_id, self.sublist.child_id), (self.test.pk, self.child.pk))
+
+    def test_bad_test_ids(self):
+        for bad in ('abc', '-1', *HUGE_IDS):
+            with self.subTest(test=bad):
+                self._assert_rerendered_with_error('testlistmembership_set-0-test', bad)
+
+    def test_bad_child_ids(self):
+        """Also re-renders the saved sublist row with its posted child, which must not be looked up."""
+        for bad in ('abc', '-1', *HUGE_IDS):
+            with self.subTest(child=bad):
+                self._assert_rerendered_with_error('children-0-child', bad)
+
+    def test_save_as_with_oversized_source(self):
+        """The Save As source is only used for the message; an id that can't exist is simply no source."""
+        data = self._post_data(name='Posted ids copy', slug='posted-ids-copy', _saveasnew='1')
+        data['_saveas_source'] = HUGE_IDS[1]
+        resp = self.client.post(self.url, data)
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(qa_models.TestList.objects.filter(slug='posted-ids-copy').exists())
+
+
+class TestCycleAndAssignmentPagesRejectOversizedIds(TestCase):
+    """The cycle day builder and the unit assignment picker look ids up the same way."""
+
+    def setUp(self):
+        create_user(is_superuser=True, uname='user', pwd='pwd')
+        self.client.login(username='user', password='pwd')
+        self.tl = qa_utils.create_test_list(name='Cycle day')
+        qa_utils.create_test_list_membership(test_list=self.tl, test=qa_utils.create_test(name='cycle test'))
+        self.cycle = qa_utils.create_cycle(test_lists=[self.tl], name='Oversized cycle')
+        self.tl_ct = ContentType.objects.get_for_model(qa_models.TestList)
+
+    def test_cycle_add_row(self):
+        url = reverse('admin:qa_testlistcycle_add_row')
+        for huge in HUGE_IDS:
+            with self.subTest(id=huge):
+                # an unknown cycle is the add page; an unknown list is not found
+                resp = self.client.get(url, {'test_list': self.tl.pk, 'index': 0, 'cycle': huge})
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(self.client.get(url, {'test_list': huge, 'index': 0}).status_code, 404)
+
+    def test_cycle_change_form_rerenders_a_bad_day(self):
+        """_cycle_rows reads each posted day's list id while re-rendering the form."""
+        prefix = 'testlistcyclemembership_set'
+        membership = self.cycle.testlistcyclemembership_set.get()
+        for huge in HUGE_IDS:
+            with self.subTest(id=huge):
+                data = {
+                    'name': self.cycle.name,
+                    'slug': self.cycle.slug,
+                    'description': '',
+                    'javascript': '',
+                    'drop_down_label': 'Choose Day',
+                    'day_option_text': 'day',
+                    '%s-TOTAL_FORMS' % prefix: '1',
+                    '%s-INITIAL_FORMS' % prefix: '1',
+                    '%s-MIN_NUM_FORMS' % prefix: '0',
+                    '%s-MAX_NUM_FORMS' % prefix: '1000',
+                    '%s-0-id' % prefix: membership.pk,
+                    '%s-0-cycle' % prefix: self.cycle.pk,
+                    '%s-0-test_list' % prefix: huge,
+                    '%s-0-order' % prefix: huge,
+                    'attachment_set-TOTAL_FORMS': 0,
+                    'attachment_set-INITIAL_FORMS': 0,
+                    'attachment_set-MIN_NUM_FORMS': 0,
+                    'attachment_set-MAX_NUM_FORMS': 1000,
+                    '_save': 'Save',
+                }
+                resp = self.client.post(reverse('admin:qa_testlistcycle_change', args=(self.cycle.pk,)), data)
+                self.assertEqual(resp.status_code, 200)
+                self.assertTrue(resp.context['errors'])
+
+    def test_assignment_picker(self):
+        search = reverse('admin:qa_unittestcollection_search')
+        preview = reverse('admin:qa_unittestcollection_preview')
+        for huge in HUGE_IDS:
+            with self.subTest(id=huge):
+                # an unknown type is "choose a type first"; an unknown list previews nothing
+                self.assertEqual(self.client.get(search, {'content_type': huge}).status_code, 400)
+                self.assertEqual(self.client.get(preview, {'content_type': huge, 'object_id': 1}).status_code, 200)
+                resp = self.client.get(preview, {'content_type': self.tl_ct.pk, 'object_id': huge})
+                self.assertEqual(resp.status_code, 200)
+
+    def test_assignment_form_rerenders_with_oversized_ids(self):
+        """render_change_form looks up the posted type and list for the picker's preview."""
+        unit = qa_utils.create_unit()
+        freq = qa_utils.create_frequency()
+        for field in ('content_type', 'object_id'):
+            with self.subTest(field=field):
+                data = {
+                    'content_type': self.tl_ct.pk,
+                    'object_id': self.tl.pk,
+                    'unit': unit.pk,
+                    'frequency': freq.pk,
+                    'auto_schedule': 'on',
+                    'active': 'on',
+                    '_save': 'Save',
+                }
+                data[field] = HUGE_IDS[1]
+                resp = self.client.post(reverse('admin:qa_unittestcollection_add'), data)
+                self.assertEqual(resp.status_code, 200)
+                self.assertTrue(resp.context['errors'])

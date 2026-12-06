@@ -16,6 +16,7 @@ from django.contrib.admin.options import IS_POPUP_VAR
 from django.contrib.admin.templatetags.admin_urls import add_preserved_filters
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import NON_FIELD_ERRORS
+from django.core.validators import MaxValueValidator
 from django.db import connection, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import (
@@ -1003,24 +1004,29 @@ class TestListAdminForm(forms.ModelForm):
             return True
         return self.rows_can_delete.get(formset_prefix, False)
 
-    def _posted_ids(self, prefix, field):
-        """Return the ids posted in `<prefix>-<n>-<field>`, leaving out rows marked for removal.
+    def _posted_ids(self, prefix, field, model):
+        """Return the ``model`` ids posted in `<prefix>-<n>-<field>`, leaving out rows marked for removal.
 
         A row the user removed in the builder is still posted (with its DELETE
         box ticked) so Django can delete it; it must not count towards the
         duplicate-name and maximum-size checks, unless the user isn't allowed
         to delete it (then it is saved again, so it still counts).
+        A value that can't be an id of ``model`` is left out too: the row's own
+        field reports it, and the query here would otherwise fail on it.
         """
         pattern = re.compile(r"^%s-(\d+)-%s$" % (re.escape(prefix), re.escape(field)))
         ids = []
         for key, value in self.data.items():
             match = pattern.match(key)
-            if match and value and not self._removal_honoured("%s-%s" % (prefix, match.group(1)), prefix):
-                ids.append(value)
+            if not match or self._removal_honoured("%s-%s" % (prefix, match.group(1)), prefix):
+                continue
+            pk = _id_param(value, model)
+            if pk is not None:
+                ids.append(pk)
         return ids
 
     def clean(self):
-        test_ids = self._posted_ids("testlistmembership_set", "test")
+        test_ids = self._posted_ids("testlistmembership_set", "test", models.Test)
         # (macro name, test name) for every test, direct or through a sublist.
         # One entry per posted row (not per distinct test), so the same test
         # added twice directly is reported below like any other duplicate.
@@ -1030,7 +1036,7 @@ class TestListAdminForm(forms.ModelForm):
         }
         tests = [found[str(test_id)] for test_id in test_ids if str(test_id) in found]
 
-        child_ids = self._posted_ids("children", "child")
+        child_ids = self._posted_ids("children", "child", models.TestList)
         for tl in models.TestList.objects.filter(id__in=child_ids):
             tests.extend(tl.all_tests().values_list("slug", "name"))
 
@@ -1341,8 +1347,9 @@ class TestListMembershipForm(DiscardRemovedNewRowMixin, forms.ModelForm):
             elif getattr(self.instance, "test_id", None):
                 test = self.instance.test
             elif self.is_bound and self.data.get(self.add_prefix("test")):
+                test_pk = _id_param(self.data.get(self.add_prefix("test")), models.Test)
                 try:
-                    test = models.Test.objects.select_related("category").get(pk=self.data.get(self.add_prefix("test")))
+                    test = models.Test.objects.select_related("category").get(pk=test_pk)
                 except models.Test.DoesNotExist:
                     pass
             self._test_meta_cache = get_test_metadata(test) if test else None
@@ -1377,8 +1384,9 @@ class SublistForm(DiscardRemovedNewRowMixin, forms.ModelForm):
             elif getattr(self.instance, "child_id", None):
                 child = self.instance.child
             elif self.is_bound and self.data.get(self.add_prefix("child")):
+                child_pk = _id_param(self.data.get(self.add_prefix("child")), models.TestList)
                 try:
-                    child = models.TestList.objects.get(pk=self.data.get(self.add_prefix("child")))
+                    child = models.TestList.objects.get(pk=child_pk)
                 except models.TestList.DoesNotExist:
                     pass
             self._sublist_meta_cache = get_sublist_metadata(
@@ -1421,7 +1429,7 @@ class TestListMembershipInline(DynamicRawIDMixin, admin.TabularInline):
             widget = DynamicRawIDWidget(rel, self.admin_site)
             widget.label_for_value = self.label_for_value
             kwargs['widget'] = widget
-            return db_field.formfield(**kwargs)
+            return db_field.formfield(form_class=IdModelChoiceField, **kwargs)
         elif db_field.name in self.dynamic_raw_id_fields:
             rel = db_field.remote_field if VERSION[0] >= 2 else db_field.rel
             kwargs['widget'] = DynamicRawIDWidget(rel, self.admin_site)
@@ -1478,7 +1486,7 @@ class SublistInline(DynamicRawIDMixin, admin.TabularInline):
             widget = DynamicRawIDWidget(rel, self.admin_site)
             widget.label_for_value = self.label_for_value
             kwargs['widget'] = widget
-            return db_field.formfield(**kwargs)
+            return db_field.formfield(form_class=IdModelChoiceField, **kwargs)
 
         elif db_field.name in self.dynamic_raw_id_fields:
             rel = db_field.remote_field if VERSION[0] >= 2 else db_field.rel
@@ -1770,7 +1778,7 @@ def _int_param(value, default=None, maximum=MAX_DB_INT):
         number = int(value)
     else:
         return default
-    return number if number <= maximum else default
+    return number if 0 <= number <= maximum else default
 
 
 def _id_param(value, model):
@@ -1782,6 +1790,40 @@ def _id_param(value, model):
     """
     low, high = connection.ops.integer_field_range(model._meta.pk.get_internal_type())
     return _int_param(value, maximum=MAX_DB_INT if high is None else min(high, MAX_DB_INT))
+
+
+class IdModelChoiceField(forms.ModelChoiceField):
+    """A ModelChoiceField that reports an id the database can't hold as an invalid choice.
+
+    Django's own to_python only catches ValueError and TypeError, so an id beyond
+    the column's range (see _id_param) reached the query and failed there: a server
+    error instead of the row's usual "Select a valid choice" message.
+    """
+
+    def to_python(self, value):
+        model = self.queryset.model
+        if (
+            self.to_field_name in (None, model._meta.pk.name)
+            and isinstance(value, (str, int))
+            and value not in self.empty_values
+            and _id_param(value, model) is None
+        ):
+            raise forms.ValidationError(
+                self.error_messages["invalid_choice"], code="invalid_choice", params={"value": value},
+            )
+        return super().to_python(value)
+
+
+class IdForeignKeysMixin:
+    """For a ModelAdmin or inline: every foreign key field rejects ids the database can't hold.
+
+    See IdModelChoiceField. For pages whose foreign keys arrive as posted ids
+    (hidden inputs filled in by a picker) rather than a select of known choices.
+    """
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        kwargs.setdefault("form_class", IdModelChoiceField)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 def testlist_add_sublist_card(request):
@@ -3321,6 +3363,10 @@ class UnitTestCollectionForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
 
         self.fields['unit'].choices = unit_site_unit_type_choices(include_empty=True)
+        if 'object_id' in self.fields:
+            # SQLite sets no upper limit of its own, and a larger number makes the
+            # unique check's query fail instead of reporting the field
+            self.fields['object_id'].validators.append(MaxValueValidator(MAX_DB_INT))
 
         freq = self.fields['frequency']
         freq.queryset = freq.queryset.order_by("name")
@@ -3589,7 +3635,7 @@ class UnitTestCollectionAdminForm(UnitTestCollectionForm):
             )
 
 
-class UnitTestCollectionAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
+class UnitTestCollectionAdmin(IdForeignKeysMixin, QCAdminDesignMixin, BaseQATrackAdmin):
     # readonly_fields = ("unit","frequency",)
     filter_horizontal = ("visible_to",)
     list_display = ['name', site_name, unit_name, freq_name, assigned_to_name, 'get_content_type', "active"]
@@ -3740,7 +3786,7 @@ class TestListCycleMembershipForm(DiscardRemovedNewRowMixin, forms.ModelForm):
             self.fields["order"].widget = forms.HiddenInput(attrs={"class": "qcy-order-input"})
 
 
-class TestListCycleMembershipInline(admin.TabularInline):
+class TestListCycleMembershipInline(IdForeignKeysMixin, admin.TabularInline):
     """The cycle's days, drawn as the "Test Lists in This Cycle" card
     (admin/qa/testlistcycle/change_form.html) rather than Django's table."""
 
