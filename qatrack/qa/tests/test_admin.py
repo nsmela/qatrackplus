@@ -2089,7 +2089,7 @@ class TestTestListBuilderTypeValue(TestCase):
         self.assertContains(resp, 'Type Value')
         self.assertNotContains(resp, 'REFERENCE')
         self.assertNotContains(resp, 'TOLERANCE')
-        # Reference / Tolerance columns exist only for machine mode, and are
+        # the Reference & Tolerance column exists only for machine mode, and is
         # empty and hidden (CSS) on the base list
         self.assertEqual(content.count('<th class="tl-th-reftol tl-col-reftol">Reference & Tolerance</th>'), 2)
         self.assertEqual(content.count('<td class="tl-cell-reftol tl-col-reftol"></td>'), 3)
@@ -2099,8 +2099,8 @@ class TestTestListBuilderTypeValue(TestCase):
         self.assertContains(resp, '<span class="tl-type-value">a, b</span>', html=True)
         self.assertContains(resp, '<span class="tl-type-value-none">None</span>', html=True)
         # the sublist row spans the base list's visible columns (drag, test, category,
-        # type, type value, actions); the hidden machine-mode reference and tolerance
-        # columns aren't counted (the builder JS recounts them in machine mode)
+        # type, type value, actions); the hidden machine-mode Reference & Tolerance
+        # column isn't counted (the builder JS recounts the columns in machine mode)
         thead = content.split('id="tl-tests-table"')[1].split('</thead>')[0]
         main_cols = len(re.findall(r'<th\b', thead))
         self.assertEqual(main_cols, 7)
@@ -3063,7 +3063,7 @@ class TestTestListBuilderMachineMode(TestCase):
         self.assertIn('Machine A', direct)
         self.assertIn('Machine B', through)
 
-        # rows carry the (hidden until machine mode) Reference / Tolerance cells
+        # rows carry the (hidden until machine mode) Reference & Tolerance cell
         self.assertContains(resp, '<th class="tl-th-reftol tl-col-reftol">')
         self.assertEqual(content.count('<td class="tl-cell-reftol tl-col-reftol">'), 3)
         self.assertContains(resp, reverse('admin:qa_testlist_machine_values'))
