@@ -11583,8 +11583,8 @@ msgid "Enter New Service Event"
 msgstr "Ingrese un nuevo evento de servicio"
 
 #: qatrack/service_log/templates/service_log/service_event_update.html:57
-msgid "Submitting Service Log"
-msgstr "Envío del registro de servicio"
+msgid "Submitting Service Log…"
+msgstr "Envío del registro de servicio…"
 
 #: qatrack/service_log/templates/service_log/service_event_update.html:65
 #, python-format
