@@ -176,6 +176,41 @@ class TestTestListViewOnlyContents(TestCase):
         assert soup.select('.tl-btn-change-sublist')
         assert not soup.select_one('.tl-sublist-outline-checkbox').has_attr('disabled')
 
+    def test_preview_gets_the_saved_values_with_their_newlines(self):
+        """The read-only values have <br> for newlines, which textContent drops; the
+        layout preview reads the values as typed from data-raw-* instead."""
+        self.tl.description = 'first line\nsecond <div\nclass="x">'
+        self.tl.javascript = None
+        self.tl.save()
+        card = self._view_only().find(id='tl-details-card')
+        assert card['data-raw-description'] == 'first line\nsecond <div\nclass="x">'
+        assert card['data-raw-name'] == 'Daily Linac QC'
+        assert card['data-raw-slug'] == 'daily-linac-qc'
+        assert card['data-raw-warning_message'] == ''
+        assert card['data-raw-javascript'] == ''
+        origin = get_template('admin/qa/testlist/testlist_assets.html').origin
+        with open(origin.name, encoding='utf-8') as f:
+            assert 'card.getAttribute("data-raw-" + name)' in f.read()
+
+    def test_machine_banner_doesnt_ask_a_viewer_to_change_anything(self):
+        banner = self._view_only().find(id='tl-machine-banner').get_text(' ', strip=True)
+        assert 'References and tolerances below are for' in banner
+        assert 'pencil' not in banner
+        assert 'Switch to Base list' not in banner
+        _login(self.client, 'editor', *TL_CHANGE)
+        banner = _soup(self.client.get(self.url)).find(id='tl-machine-banner').get_text(' ', strip=True)
+        assert 'use the pencil to change them' in banner
+
+    def test_no_links_out_of_a_popup(self):
+        _login(self.client, 'editor', *TL_CHANGE, 'delete_testlist')
+        soup = _soup(self.client.get(self.url))
+        assert soup.find(id='tl-cancel-btn') and soup.find(id='tl-history-btn') and soup.find(id='tl-delete-btn')
+        soup = _soup(self.client.get(self.url, {'_popup': 1}))
+        assert soup.find(id='tl-cancel-btn') is None
+        assert soup.find(id='tl-history-btn') is None
+        assert soup.find(id='tl-delete-btn') is None
+        assert soup.select('.tl-header-actions button[name=_save]')
+
 
 class TestTestViewOnly(TestCase):
     def setUp(self):
@@ -190,6 +225,15 @@ class TestTestViewOnly(TestCase):
         assert 'Edit Test' not in soup.get_text()
         assert soup.find(id='tst-cancel-btn').get_text(strip=True) == 'Back'
         assert not soup.select('.tl-header-actions button[type=submit]')
+
+    def test_no_links_out_of_a_popup(self):
+        _login(self.client, 'viewer', 'view_test', 'delete_test')
+        soup = _soup(self.client.get(self.url))
+        assert soup.find(id='tst-cancel-btn') and soup.find(id='tst-history-btn') and soup.find(id='tst-delete-btn')
+        soup = _soup(self.client.get(self.url, {'_popup': 1}))
+        assert soup.find(id='tst-cancel-btn') is None
+        assert soup.find(id='tst-history-btn') is None
+        assert soup.find(id='tst-delete-btn') is None
 
     def test_one_set_of_actions_for_a_view_only_user(self):
         """Django's bottom submit row would add Close (and, with add permission, Save

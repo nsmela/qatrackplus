@@ -4135,13 +4135,13 @@ ul.messagelist li.error {
     var container = document.getElementById("tl-preview-container");
     if (!container) { return; }
 
-    // The field's input, or (a view-only user's page has no inputs) its read-only value
+    // The field's input, or (a view-only user's page has no inputs) its saved value as
+    // typed, from the read-only card's data-raw-* attribute (newlines kept)
     function detailValue(name) {
       var input = document.getElementById("id_" + name);
       if (input) { return input.value.trim(); }
-      var shown = document.querySelector("#tl-details-card .field-" + name + " .tl-readonly-value");
-      if (!shown || shown.querySelector(".tl-readonly-empty")) { return ""; }
-      return shown.textContent.trim();
+      var card = document.querySelector("#tl-details-card.tl-details-readonly");
+      return card ? (card.getAttribute("data-raw-" + name) || "").trim() : "";
     }
 
     var nameVal = detailValue("name");
