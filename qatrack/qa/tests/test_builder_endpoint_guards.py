@@ -316,6 +316,7 @@ class TestModuleLevelLabelsAreLazy(TestCase):
             base_fields['comment'].help_text,
             qa_admin.ActiveUnitTestInfoFilter.title,
             *(name for name, opts in qa_admin.UnitTestInfoAdmin.fieldsets if name is not None),
+            qa_admin.UnitTestInfoAdmin.history.short_description,
         ]
         for value in lazy:
             with self.subTest(value=str(value)):

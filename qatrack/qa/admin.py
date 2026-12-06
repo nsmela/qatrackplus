@@ -762,7 +762,7 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
         ).count() if str(object_id).isdigit() else 0
         return super().change_view(request, object_id, form_url, extra_context=extra_context)
 
-    @admin.display(description=_("Reference & Tolerance History"))
+    @admin.display(description=_l("Reference & Tolerance History"))
     def history(self, obj):
         """Display history of reference and tolerance changes"""
         if not obj:
