@@ -1628,13 +1628,40 @@ class CategoryTestListFilter(CollapsedTestListFilter):
         return qs
 
 
+def _can_open_admin_page(request, model):
+    """True when ``model``'s admin add or change page would open for this user.
+
+    Uses the registered admin's own permission methods, so the builder's helper
+    endpoints follow exactly the rules of the page that calls them: the add page
+    needs add permission, and the change page opens with change permission or,
+    read-only, with view permission (``has_view_permission`` accepts either).
+    """
+    model_admin = admin.site._registry.get(model)
+    if model_admin is None:
+        return False
+    return model_admin.has_add_permission(request) or model_admin.has_view_permission(request)
+
+
+def can_open_testlist_builder(request):
+    """True when this user can open the Test List builder (the Test List add or change page)."""
+    return _can_open_admin_page(request, models.TestList)
+
+
+def _testlist_builder_forbidden():
+    """The 403 the builder's helper endpoints return when can_open_testlist_builder is False."""
+    return HttpResponseForbidden(_("You don't have permission to view test lists."))
+
+
 def testlist_description_preview(request):
     """Render a Test List description as HTML for the change-form live preview.
 
-    Wired up via htmx (hx-post from the description textarea). Staff-only (the URL
-    is wrapped in admin_view). The description is trusted staff content that is
+    Wired up via htmx (hx-post from the description textarea). The Test change
+    form uses it too, so it's open to anyone who can open either the Test List
+    or the Test add/change page. The description is trusted staff content that is
     already rendered as HTML on the perform page, so it is echoed back as-is.
     """
+    if not (can_open_testlist_builder(request) or _can_open_admin_page(request, models.Test)):
+        return HttpResponseForbidden(_("You don't have permission to view test lists or tests."))
     text = (request.POST.get("description") or request.GET.get("description") or "").strip()
     if not text:
         html = format_html(
@@ -1648,6 +1675,8 @@ def testlist_description_preview(request):
 
 def testlist_search_tests(request):
     """HTMX endpoint to search tests for the test list builder."""
+    if not can_open_testlist_builder(request):
+        return _testlist_builder_forbidden()
     q = (request.GET.get("q") or "").strip()
     qs = models.Test.objects.select_related("category").all()
     if q:
@@ -1664,6 +1693,8 @@ def testlist_search_tests(request):
 
 def testlist_search_sublists(request):
     """HTMX endpoint to search sublists for the test list builder."""
+    if not can_open_testlist_builder(request):
+        return _testlist_builder_forbidden()
     q = (request.GET.get("q") or "").strip()
     current_id = request.GET.get("current_id")
     qs = models.TestList.objects.all()
@@ -1704,6 +1735,8 @@ def testlist_add_test_row(request):
     number is a 404 (not a 500), and ``index`` (used in the row's form field
     names) is always a number.
     """
+    if not can_open_testlist_builder(request):
+        return _testlist_builder_forbidden()
     test_id = _int_param(request.GET.get("test_id"))
     if test_id is None:
         raise Http404(_("Test not found"))
@@ -1738,6 +1771,8 @@ def testlist_add_sublist_card(request):
     a different child list, so saving updates that row instead of deleting it
     and adding a new one.
     """
+    if not can_open_testlist_builder(request):
+        return _testlist_builder_forbidden()
     child_id = _int_param(request.GET.get("child_id"))
     if child_id is None:
         raise Http404(_("Test list not found"))
@@ -2367,9 +2402,13 @@ def testlist_slug_available(request):
     """Tell the Save As dialog whether a slug is free for a new test list.
 
     Returns JSON ``{"available": bool, "valid": bool}``. When the slug is valid but
-    already taken, ``suggestion`` holds the first free -2, -3… variant. Staff-only
-    (the URL is wrapped in admin_view); it only reads slugs, never saves anything.
+    already taken, ``suggestion`` holds the first free -2, -3… variant. It only
+    reads slugs, never saves anything, but the Save As dialog it serves is only
+    shown to users who can add test lists, so that's what it requires too.
     """
+    test_list_admin = admin.site._registry.get(models.TestList)
+    if test_list_admin is None or not test_list_admin.has_add_permission(request):
+        return HttpResponseForbidden(_("You don't have permission to add test lists."))
     slug = (request.GET.get("slug") or "").strip()
     max_len = models.TestList._meta.get_field("slug").max_length
     if not TESTLIST_SLUG_RE.match(slug) or len(slug) > max_len:

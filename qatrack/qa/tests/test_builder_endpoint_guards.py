@@ -1,9 +1,12 @@
-"""The Test List builder's helper endpoints: malformed ids."""
+"""The Test List builder's helper endpoints: malformed ids and permissions."""
 
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from django.urls import reverse
 
 from qatrack.accounts.tests.utils import create_user
+from qatrack.qa import models as qa_models
 from qatrack.qa.tests import utils as qa_utils
 
 
@@ -58,3 +61,72 @@ class TestBuilderEndpointsRejectMalformedIds(TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertIn('name="index" value="0"', resp.content.decode())
+
+
+class TestBuilderEndpointPermissions(TestCase):
+    """The builder's read-only helpers need the same permissions as the page that calls them."""
+
+    def setUp(self):
+        self.test = qa_utils.create_test(name='perm test')
+        self.child = qa_utils.create_test_list(name='perm child')
+        self.user = create_user(is_superuser=False, uname='staffer', pwd='pwd')
+        self.client.login(username='staffer', password='pwd')
+        self.builder_requests = [
+            ('description preview', 'post', reverse('admin:qa_testlist_desc_preview'), {'description': '<b>x</b>'}),
+            ('search tests', 'get', reverse('admin:qa_testlist_search_tests'), {'q': 'perm'}),
+            ('search sublists', 'get', reverse('admin:qa_testlist_search_sublists'), {'q': 'perm'}),
+            ('add test row', 'get', reverse('admin:qa_testlist_add_test_row'), {'test_id': self.test.pk}),
+            ('add sublist card', 'get', reverse('admin:qa_testlist_add_sublist_card'), {'child_id': self.child.pk}),
+        ]
+        self.slug_url = reverse('admin:qa_testlist_slug_available')
+
+    def _grant(self, model, *codenames):
+        ct = ContentType.objects.get_for_model(model)
+        self.user.user_permissions.add(*Permission.objects.filter(content_type=ct, codename__in=codenames))
+
+    def _status(self, method, url, data):
+        return getattr(self.client, method)(url, data).status_code
+
+    def _assert_builder_endpoints(self, expected):
+        for name, method, url, data in self.builder_requests:
+            with self.subTest(endpoint=name):
+                self.assertEqual(self._status(method, url, data), expected)
+
+    def test_staff_without_qa_permissions_forbidden(self):
+        self._assert_builder_endpoints(403)
+        self.assertEqual(self._status('get', self.slug_url, {'slug': 'anything'}), 403)
+
+    def test_forbidden_search_lists_nothing(self):
+        resp = self.client.get(reverse('admin:qa_testlist_search_tests'), {'q': 'perm'})
+        self.assertNotIn('perm test', resp.content.decode())
+
+    def test_add_testlist_allowed(self):
+        self._grant(qa_models.TestList, 'add_testlist')
+        self._assert_builder_endpoints(200)
+        self.assertEqual(self._status('get', self.slug_url, {'slug': 'anything'}), 200)
+
+    def test_change_testlist_allowed_but_not_save_as_slug_check(self):
+        """The Save As dialog (and its slug check) is only offered to users who can add test lists."""
+        self._grant(qa_models.TestList, 'change_testlist')
+        self._assert_builder_endpoints(200)
+        self.assertEqual(self._status('get', self.slug_url, {'slug': 'anything'}), 403)
+
+    def test_view_testlist_allowed_for_read_only_page(self):
+        self._grant(qa_models.TestList, 'view_testlist')
+        self._assert_builder_endpoints(200)
+        self.assertEqual(self._status('get', self.slug_url, {'slug': 'anything'}), 403)
+
+    def test_test_permissions_open_only_the_description_preview(self):
+        """The Test change form uses the description preview too, but not the builder's searches."""
+        self._grant(qa_models.Test, 'add_test', 'change_test', 'view_test')
+        statuses = {name: self._status(method, url, data) for name, method, url, data in self.builder_requests}
+        self.assertEqual(statuses.pop('description preview'), 200)
+        self.assertEqual(set(statuses.values()), {403})
+
+    def test_non_staff_permission_holder_still_redirected(self):
+        """admin_view still applies on top: a non-staff user is redirected to the login page."""
+        self._grant(qa_models.TestList, 'add_testlist')
+        self.user.is_staff = False
+        self.user.save()
+        resp = self.client.get(reverse('admin:qa_testlist_search_tests'))
+        self.assertEqual(resp.status_code, 302)
