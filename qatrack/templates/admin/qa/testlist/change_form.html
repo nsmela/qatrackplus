@@ -319,6 +319,21 @@
       </div>
     </div>
 
+    {# The two builder formsets' management forms and formset-level errors (e.g. a sublist that #}
+    {# has sublists of its own). Not in the table body: a <tbody> may only hold rows, and the #}
+    {# browser moves anything else out of the table, so the errors would land above the card. #}
+    {% for inline_admin_formset in inline_admin_formsets %}
+      {% if inline_admin_formset.formset.prefix == "testlistmembership_set" or inline_admin_formset.formset.prefix == "children" %}
+        {{ inline_admin_formset.formset.management_form }}
+        {% if inline_admin_formset.formset.non_form_errors %}
+          <div class="tl-formset-errors" id="tl-{{ inline_admin_formset.formset.prefix }}-errors" role="alert">
+            <i class="fa fa-exclamation-circle" aria-hidden="true"></i>
+            {{ inline_admin_formset.formset.non_form_errors }}
+          </div>
+        {% endif %}
+      {% endif %}
+    {% endfor %}
+
     <div class="tl-table-wrap">
       <table class="tlb-table tl-tests-table" id="tl-tests-table">
         <thead>
@@ -335,8 +350,6 @@
         <tbody id="tl-tests-tbody" class="tl-sortable-tbody">
           {% for inline_admin_formset in inline_admin_formsets %}
             {% if inline_admin_formset.formset.prefix == "testlistmembership_set" %}
-              {{ inline_admin_formset.formset.management_form }}
-              {{ inline_admin_formset.formset.non_form_errors }}
               {% for inline_admin_form in inline_admin_formset %}
                 {% if not inline_admin_form.form.test_meta and forloop.last %}
                   {# empty form template #}
@@ -345,8 +358,6 @@
                 {% endif %}
               {% endfor %}
             {% elif inline_admin_formset.formset.prefix == "children" %}
-              {{ inline_admin_formset.formset.management_form }}
-              {{ inline_admin_formset.formset.non_form_errors }}
               {% for inline_admin_form in inline_admin_formset %}
                 {% if not inline_admin_form.form.sublist_meta and forloop.last %}
                   {# empty form template #}

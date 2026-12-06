@@ -1,7 +1,10 @@
-"""The Test and Test List change forms for view-only users.
+"""The Test and Test List change forms for view-only users, and where the Test List
+builder puts its formset errors.
 
 - A user who may only view a test or test list sees "View …" and a Back button, as
   the other QC admin pages do (admin/qa/change_form.html), and no save buttons.
+- The builder's formset-level errors and management forms sit outside the table:
+  a <tbody> may only hold rows, and a browser moves anything else out of the table.
 """
 
 from bs4 import BeautifulSoup
@@ -97,3 +100,75 @@ class TestTestViewOnly(TestCase):
         assert soup.select_one('h1.tl-header-title').get_text(' ', strip=True).startswith('Edit Test')
         assert soup.find(id='tst-cancel-btn').get_text(strip=True) == 'Cancel'
         assert soup.select('.tl-header-actions button[name=_save]')
+
+
+class TestBuilderFormsetErrors(TestCase):
+    """A sublist with sublists of its own is refused by SublistInlineFormSet.clean,
+    a formset-level (non-form) error."""
+
+    def setUp(self):
+        create_user(is_superuser=True, uname='super', pwd='pwd')
+        self.client.login(username='super', password='pwd')
+        self.nested = qa_utils.create_test_list(name='Has A Sublist')
+        qa_utils.create_sublist(parent_test_list=self.nested, child_test_list=qa_utils.create_test_list(name='Inner'))
+        self.test = qa_utils.create_test(name='Output')
+
+    def _post(self):
+        data = {
+            'name': 'New List',
+            'slug': 'new-list',
+            'description': '',
+            'warning_message': '',
+            'javascript': '',
+            'attachment_set-TOTAL_FORMS': 0,
+            'attachment_set-INITIAL_FORMS': 0,
+            'attachment_set-MIN_NUM_FORMS': 0,
+            'attachment_set-MAX_NUM_FORMS': 10,
+            'testlistmembership_set-TOTAL_FORMS': 1,
+            'testlistmembership_set-INITIAL_FORMS': 0,
+            'testlistmembership_set-MIN_NUM_FORMS': 0,
+            'testlistmembership_set-MAX_NUM_FORMS': 1000,
+            'testlistmembership_set-0-test': self.test.pk,
+            'testlistmembership_set-0-order': 0,
+            'children-TOTAL_FORMS': 1,
+            'children-INITIAL_FORMS': 0,
+            'children-MIN_NUM_FORMS': 0,
+            'children-MAX_NUM_FORMS': 1000,
+            'children-0-child': self.nested.pk,
+            'children-0-order': 1,
+        }
+        return self.client.post(reverse('admin:qa_testlist_add'), data)
+
+    def test_formset_error_is_shown_above_the_table_not_inside_it(self):
+        soup = _soup(self._post())
+        box = soup.find(id='tl-children-errors')
+        assert box is not None
+        assert 'Test Lists can not be nested more than 1 level' in box.get_text()
+        assert box.select_one('ul.errorlist')
+        assert box.find_parent(id='tl-tests-card') is not None
+        # before the table, in the same card
+        assert box.find_next(id='tl-tests-table') is not None
+        for errorlist in soup.select('ul.errorlist'):
+            assert errorlist.find_parent('tbody') is None, errorlist
+
+    def test_tbody_holds_only_rows(self):
+        soup = _soup(self._post())
+        tbody = soup.find(id='tl-tests-tbody')
+        assert [child.name for child in tbody.find_all(recursive=False)] == ['tr', 'tr']
+
+    def test_management_forms_stay_in_the_change_form(self):
+        soup = _soup(self._post())
+        for prefix in ('testlistmembership_set', 'children'):
+            for field in ('TOTAL_FORMS', 'INITIAL_FORMS', 'MIN_NUM_FORMS', 'MAX_NUM_FORMS'):
+                el = soup.find(id='id_%s-%s' % (prefix, field))
+                assert el is not None, (prefix, field)
+                assert el.find_parent('tbody') is None
+                assert el.find_parent('form', id='testlist_form') is not None
+        assert soup.find(id='id_testlistmembership_set-TOTAL_FORMS')['value'] == '1'
+        assert soup.find(id='id_children-TOTAL_FORMS')['value'] == '1'
+
+    def test_no_error_box_without_errors(self):
+        tl = qa_utils.create_test_list(name='Fine')
+        soup = _soup(self.client.get(reverse('admin:qa_testlist_change', args=(tl.pk,))))
+        assert not soup.select('.tl-formset-errors')
+        assert soup.find(id='id_children-TOTAL_FORMS') is not None

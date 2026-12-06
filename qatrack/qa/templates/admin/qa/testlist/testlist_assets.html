@@ -1775,6 +1775,40 @@ ul.messagelist li.error {
   border-radius: 0;
   margin-bottom: 16px;
 }
+/* Formset-level errors of the Tests & Sublists builder, between its header and the
+   table: the .errornote banner's colours, with the error icon of .tl-machine-error. */
+.tl-formset-errors {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 12px 0;
+  padding: 8px 12px;
+  background: #fbe9e7;
+  border: 1px solid #e8c4be;
+  border-left: 3px solid #dd4b39;
+  color: #333;
+  font-size: 14px;
+}
+.tl-formset-errors .fa {
+  color: #c0392b;
+  margin-top: 3px;
+}
+.tl-formset-errors ul.errorlist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: #333;
+}
+.tl-formset-errors ul.errorlist li {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: #333;
+  font-size: 14px;
+  font-weight: 600;
+}
 
 {% include "admin/qa/shared/_changelist_css.html" %}
 /* ---- Changelist: Test List columns (shared list styles: admin/qa/shared/_changelist_css.html) ---- */
