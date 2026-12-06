@@ -1698,10 +1698,17 @@ def testlist_search_sublists(request):
 
 
 def testlist_add_test_row(request):
-    """HTMX endpoint to render a new test row."""
-    test_id = request.GET.get("test_id")
-    index = request.GET.get("index", "0")
-    test_list_id = request.GET.get("test_list_id", "")
+    """HTMX endpoint to render a new test row.
+
+    The ids come straight from the query string, so anything that isn't a whole
+    number is a 404 (not a 500), and ``index`` (used in the row's form field
+    names) is always a number.
+    """
+    test_id = _int_param(request.GET.get("test_id"))
+    if test_id is None:
+        raise Http404(_("Test not found"))
+    index = _int_param(request.GET.get("index"), 0)
+    test_list_id = _int_param(request.GET.get("test_list_id"), "")
     test = get_object_or_404(models.Test.objects.select_related("category"), pk=test_id)
     test_meta = get_test_metadata(test)
     return render(request, "admin/qa/testlist/partials/_test_row.html", {
@@ -1731,9 +1738,11 @@ def testlist_add_sublist_card(request):
     a different child list, so saving updates that row instead of deleting it
     and adding a new one.
     """
-    child_id = request.GET.get("child_id")
+    child_id = _int_param(request.GET.get("child_id"))
+    if child_id is None:
+        raise Http404(_("Test list not found"))
     index = _int_param(request.GET.get("index"), 0)
-    parent_id = request.GET.get("parent_id", "")
+    parent_id = _int_param(request.GET.get("parent_id"), "")
     child = get_object_or_404(models.TestList, pk=child_id)
     if request.GET.get("swap") == "1":
         sublist_meta = get_sublist_metadata(
@@ -1839,7 +1848,7 @@ def testlist_duplicate_test(request):
         return source
 
     if request.method == "GET":
-        index = request.GET.get("index", "0")
+        index = _int_param(request.GET.get("index"), 0)
         suggested_name = _("%(name)s (Copy)") % {"name": source.name}
         suggested_slug = slugify(suggested_name)[:128]
         return render(request, "admin/qa/testlist/partials/_duplicate_test_modal.html", {
@@ -1908,8 +1917,8 @@ def testlist_duplicate_test(request):
     # references/tolerances, and the usual signals create its (empty) unit
     # assignments when the test list is saved on an assigned unit.
 
-    index = request.POST.get("index", "0")
-    test_list_id = request.POST.get("test_list_id", "")
+    index = _int_param(request.POST.get("index"), 0)
+    test_list_id = _int_param(request.POST.get("test_list_id"), "")
     test_meta = get_test_metadata(new_test)
 
     return render(request, "admin/qa/testlist/partials/_test_row.html", {
