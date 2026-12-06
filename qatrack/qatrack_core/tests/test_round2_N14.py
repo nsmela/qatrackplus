@@ -66,3 +66,26 @@ class TestAdminIndexAppList(TestCase):
         resp = self.client.get(reverse("admin:index"))
         assert resp.status_code == 200
         assert "have permission to view or edit anything" in resp.content.decode()
+
+
+class TestSitesAppIndexBreadcrumb(TestCase):
+    """The Sites app page's breadcrumb says "Websites" in the user's language, as its change pages do"""
+
+    def setUp(self):
+        create_user(pwd="password")
+        self.client.login(username="user", password="password")
+        self.url = reverse("admin:app_list", args=("sites",))
+
+    def _breadcrumbs(self, **headers):
+        html = self.client.get(self.url, **headers).content.decode()
+        match = re.search(r'<div class="breadcrumbs">(.*?)</div>', html, flags=re.S)
+        assert match is not None
+        return " ".join(re.sub(r"<[^>]+>", " ", match.group(1)).split())
+
+    def test_english(self):
+        assert self._breadcrumbs().endswith("Websites")
+
+    def test_translated(self):
+        crumbs = self._breadcrumbs(HTTP_ACCEPT_LANGUAGE="fr")
+        assert crumbs.endswith("Sites Web")
+        assert "Websites" not in crumbs
