@@ -211,6 +211,12 @@ class TestCreateServiceEvent(TestCase):
 
         self.sto = sl_utils.create_storage(quantity=2)
 
+    def test_submit_cover_text_is_one_msgid(self):
+        """The submit cover's ellipsis is part of the translatable string, not glued on after it"""
+        response = self.client.get(self.url)
+        self.assertContains(response, 'Submitting Service Log…')
+        self.assertNotContains(response, 'Submitting Service Log...')
+
     def test_initial_options(self):
 
         response = self.client.get(self.url)
