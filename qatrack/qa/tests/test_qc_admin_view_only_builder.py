@@ -1,15 +1,21 @@
-"""The Test and Test List change forms for view-only users, and where the Test List
-builder puts its formset errors.
+"""The Test and Test List change forms for view-only users, where the Test List
+builder puts its formset errors, and the builder table's cell styles.
 
 - A user who may only view a test or test list sees "View …" and a Back button, as
   the other QC admin pages do (admin/qa/change_form.html), and no save buttons.
 - The builder's formset-level errors and management forms sit outside the table:
   a <tbody> may only hold rows, and a browser moves anything else out of the table.
+- `.tlb-table tbody td` sets every builder cell's colour, size and padding, so the
+  cells with their own (the empty sublist message, the sublist lock column) need
+  selectors at least as specific, or their declarations never apply.
 """
+
+import re
 
 from bs4 import BeautifulSoup
 from django.contrib.auth.models import Permission
-from django.test import TestCase
+from django.template.loader import get_template
+from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 
 from qatrack.accounts.tests.utils import create_user
@@ -172,3 +178,66 @@ class TestBuilderFormsetErrors(TestCase):
         soup = _soup(self.client.get(reverse('admin:qa_testlist_change', args=(tl.pk,))))
         assert not soup.select('.tl-formset-errors')
         assert soup.find(id='id_children-TOTAL_FORMS') is not None
+
+
+class TestBuilderCellSpecificity(SimpleTestCase):
+    """Rules for builder cells with their own colour, size or padding must be more
+    specific than `.tlb-table tbody td` (0,1,2), or that rule wins."""
+
+    TD_RULE = (0, 1, 2)
+    TD_PROPS = (
+        'color',
+        'padding',
+        'padding-left',
+        'padding-right',
+        'padding-top',
+        'padding-bottom',
+        'font-size',
+        'vertical-align',
+        'border',
+    )
+    CELL_CLASSES = ('tl-empty-sublist-msg', 'tl-cell-lock')
+
+    def _style(self):
+        origin = get_template('admin/qa/testlist/testlist_assets.html').origin
+        with open(origin.name, encoding='utf-8') as f:
+            source = f.read()
+        style = source[source.index('<style>') : source.index('</style>')]
+        return re.sub(r'/\*.*?\*/', '', style, flags=re.S)
+
+    @staticmethod
+    def _specificity(selector):
+        ids = len(re.findall(r'#[\w-]+', selector))
+        classes = len(re.findall(r'\.[\w-]+|\[[^\]]+\]|:(?!:)[\w-]+', selector))
+        elements = len(re.findall(r'(?:^|[\s>+~])([a-zA-Z][\w-]*)', selector))
+        return (ids, classes, elements)
+
+    def _rules(self, style, cls):
+        """(selector, declarations) for each selector item that ends on `cls`."""
+        found = []
+        for selectors, body in re.findall(r'([^{}]+)\{([^{}]*)\}', style):
+            for selector in selectors.split(','):
+                selector = selector.strip()
+                if re.search(r'\.%s(?![\w-])\s*$' % re.escape(cls), selector):
+                    found.append((selector, body))
+        return found
+
+    def test_specificity_helper(self):
+        assert self._specificity('.tlb-table tbody td') == self.TD_RULE
+        assert self._specificity('.tlb-table tbody td.tl-cell-lock') == (0, 2, 2)
+        assert self._specificity('.tl-cell-lock') == (0, 1, 0)
+
+    def test_cell_rules_beat_the_table_cell_rule(self):
+        style = self._style()
+        for cls in self.CELL_CLASSES:
+            rules = self._rules(style, cls)
+            assert rules, cls
+            for selector, body in rules:
+                for prop, value in re.findall(r'([\w-]+)\s*:\s*([^;]+)', body):
+                    if prop in self.TD_PROPS and '!important' not in value:
+                        assert self._specificity(selector) > self.TD_RULE, '%s { %s: %s }' % (selector, prop, value)
+
+    def test_empty_sublist_message_colour(self):
+        rules = self._rules(self._style(), 'tl-empty-sublist-msg')
+        colours = [m for _, body in rules for m in re.findall(r'(?<![\w-])color:\s*(#[0-9a-fA-F]{6})', body)]
+        assert colours == ['#5f6773']

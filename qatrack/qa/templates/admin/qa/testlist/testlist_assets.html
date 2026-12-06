@@ -1227,7 +1227,8 @@ a.tl-btn-sublist:hover {
   background: #f5f7fa;
 }
 
-.tl-cell-lock {
+/* Scoped like `.tlb-table tbody td` above, so this cell's own colour and size win over it. */
+.tlb-table tbody td.tl-cell-lock {
   width: 36px;
   text-align: center;
   padding-right: 0 !important;
@@ -1243,8 +1244,9 @@ a.tl-btn-sublist:hover {
   color: #6d7787;
 }
 
-/* Sits in a sublist table row that turns #f5f7fa on hover: #5f6773 is 5.33:1 there */
-.tl-empty-sublist-msg {
+/* Sits in a sublist table row that turns #f5f7fa on hover: #5f6773 is 5.33:1 there.
+   Scoped like `.tlb-table tbody td` above, or that rule's colour, size and padding win. */
+.tlb-table tbody td.tl-empty-sublist-msg {
   padding: 16px 14px;
   color: #5f6773;
   font-style: italic;
@@ -1282,7 +1284,7 @@ a.tl-btn-sublist:hover {
   .tl-type-chip { white-space: normal; }
   .tl-cell-type-value { max-width: 150px; }
   .tl-cell-reftol { min-width: 120px; }
-  .tl-th-lock, .tl-cell-lock { padding-left: 4px; }
+  .tlb-table thead th.tl-th-lock, .tlb-table tbody td.tl-cell-lock { padding-left: 4px; }
   /* Two icons per line instead of three in a row */
   .tl-cell-actions {
     white-space: normal;
