@@ -347,11 +347,13 @@
     </div>
 
     {# The two builder formsets' management forms and formset-level errors (e.g. a sublist that #}
-    {# has sublists of its own). Not in the table body: a <tbody> may only hold rows, and the #}
-    {# browser moves anything else out of the table, so the errors would land above the card. #}
+    {# has sublists of its own). Not in the table body: a <tbody> may only hold rows (the browser #}
+    {# moves an error list there out to just before the <table>, away from the rows). #}
+    {# The management inputs go one by one: {{ management_form }} would also print its own #}
+    {# unstyled copy of a missing-or-tampered error, which non_form_errors already shows below. #}
     {% for inline_admin_formset in inline_admin_formsets %}
       {% if inline_admin_formset.formset.prefix == "testlistmembership_set" or inline_admin_formset.formset.prefix == "children" %}
-        {{ inline_admin_formset.formset.management_form }}
+        {% for field in inline_admin_formset.formset.management_form %}{{ field }}{% endfor %}
         {% if inline_admin_formset.formset.non_form_errors %}
           <div class="tl-formset-errors" id="tl-{{ inline_admin_formset.formset.prefix }}-errors" role="alert">
             <i class="fa fa-exclamation-circle" aria-hidden="true"></i>

@@ -250,6 +250,18 @@ class TestBuilderFormsetErrors(TestCase):
             del data[key]
         return self.client.post(reverse('admin:qa_testlist_add'), data)
 
+    def test_missing_management_form_error_is_shown_once(self):
+        """A missing or tampered management form is a formset error too; the management
+        form's own (unstyled) copy of it isn't printed as well."""
+        resp = self._post(drop=('children-TOTAL_FORMS', 'children-INITIAL_FORMS'))
+        html = resp.content.decode()
+        soup = _soup(resp)
+        box = soup.find(id='tl-children-errors')
+        assert box is not None
+        assert 'ManagementForm data is missing or has been tampered with' in box.get_text()
+        assert html.count('ManagementForm data is missing or has been tampered with') == 1
+        assert html.count('(Hidden field TOTAL_FORMS)') == 0
+
     def test_formset_error_is_shown_above_the_table_not_inside_it(self):
         soup = _soup(self._post())
         box = soup.find(id='tl-children-errors')
