@@ -38,6 +38,7 @@ from django.utils.text import Truncator, slugify
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
 from django.utils.translation import ngettext
+from django.views.decorators.http import require_POST
 from django_mptt_admin.admin import DjangoMpttAdmin
 from dynamic_raw_id.admin import DynamicRawIDMixin
 from dynamic_raw_id.widgets import DynamicRawIDWidget
@@ -1652,17 +1653,20 @@ def _testlist_builder_forbidden():
     return HttpResponseForbidden(_("You don't have permission to view test lists."))
 
 
+@require_POST
 def testlist_description_preview(request):
     """Render a Test List description as HTML for the change-form live preview.
 
-    Wired up via htmx (hx-post from the description textarea). The Test change
+    Wired up via htmx (hx-post from the description textarea). POST only, so it
+    keeps admin_view's CSRF check: the HTML is echoed back as-is, and a GET link
+    could otherwise make it run script someone else wrote. The Test change
     form uses it too, so it's open to anyone who can open either the Test List
     or the Test add/change page. The description is trusted staff content that is
     already rendered as HTML on the perform page, so it is echoed back as-is.
     """
     if not (can_open_testlist_builder(request) or _can_open_admin_page(request, models.Test)):
         return HttpResponseForbidden(_("You don't have permission to view test lists or tests."))
-    text = (request.POST.get("description") or request.GET.get("description") or "").strip()
+    text = (request.POST.get("description") or "").strip()
     if not text:
         html = format_html(
             '<span class="tl-htmlpreview-empty">{}</span>',

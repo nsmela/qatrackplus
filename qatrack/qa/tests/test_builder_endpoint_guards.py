@@ -179,6 +179,42 @@ class TestIdParam(TestCase):
             self.assertIsNone(qa_admin._id_param(str(2**63), qa_models.Test))
 
 
+class TestDescriptionPreviewIsPostOnly(TestCase):
+    """The preview echoes HTML back, so a GET link must not be able to make it run someone else's script."""
+
+    def setUp(self):
+        self.user = create_user(is_superuser=False, uname='previewer', pwd='pwd')
+        self.client.login(username='previewer', password='pwd')
+        self.url = reverse('admin:qa_testlist_desc_preview')
+
+    def _grant(self, model, codename):
+        ct = ContentType.objects.get_for_model(model)
+        self.user.user_permissions.add(Permission.objects.get(content_type=ct, codename=codename))
+
+    def test_get_refused(self):
+        self._grant(qa_models.TestList, 'add_testlist')
+        resp = self.client.get(self.url, {'description': '<script>alert(1)</script>'})
+        self.assertEqual(resp.status_code, 405)
+        self.assertNotIn('<script>', resp.content.decode())
+
+    def test_post_works_for_both_callers(self):
+        """The Test List builder and the Test change form both post to it."""
+        for model, codename in ((qa_models.TestList, 'change_testlist'), (qa_models.Test, 'change_test')):
+            with self.subTest(codename=codename):
+                self.user.user_permissions.clear()
+                self._grant(model, codename)
+                self.user = type(self.user).objects.get(pk=self.user.pk)  # drop the permission cache
+                resp = self.client.post(self.url, {'description': '<b>x</b>'})
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.content.decode(), '<b>x</b>')
+
+    def test_post_still_needs_the_csrf_token(self):
+        self._grant(qa_models.TestList, 'add_testlist')
+        client = type(self.client)(enforce_csrf_checks=True)
+        client.login(username='previewer', password='pwd')
+        self.assertEqual(client.post(self.url, {'description': 'x'}).status_code, 403)
+
+
 class TestBuilderEndpointPermissions(TestCase):
     """The builder's read-only helpers need the same permissions as the page that calls them."""
 
