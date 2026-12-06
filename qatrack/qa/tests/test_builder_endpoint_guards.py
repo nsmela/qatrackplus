@@ -1,11 +1,14 @@
-"""The Test List builder's helper endpoints: malformed ids and permissions."""
+"""The Test List builder's helper endpoints: malformed ids, permissions, and lazy form labels."""
 
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import translation
+from django.utils.functional import Promise
 
 from qatrack.accounts.tests.utils import create_user
+from qatrack.qa import admin as qa_admin
 from qatrack.qa import models as qa_models
 from qatrack.qa.tests import utils as qa_utils
 
@@ -130,3 +133,40 @@ class TestBuilderEndpointPermissions(TestCase):
         self.user.save()
         resp = self.client.get(reverse('admin:qa_testlist_search_tests'))
         self.assertEqual(resp.status_code, 302)
+
+
+class TestModuleLevelLabelsAreLazy(TestCase):
+    """Labels evaluated at import would stay in whatever language was active then."""
+
+    def test_unit_test_info_form_labels_follow_active_language(self):
+        expected = {
+            'reference_value': ('New reference value', 'Nouvelle valeur de référence'),
+            'reference_set_by': ('Set by', 'Défini par'),
+        }
+        for field, (english, french) in expected.items():
+            with self.subTest(field=field):
+                with translation.override('fr'):
+                    self.assertEqual(str(qa_admin.UnitTestInfoForm().fields[field].label), french)
+                with translation.override('en'):
+                    self.assertEqual(str(qa_admin.UnitTestInfoForm().fields[field].label), english)
+
+    def test_class_level_strings_are_lazy(self):
+        base_fields = qa_admin.UnitTestInfoForm.base_fields
+        lazy = [
+            base_fields['reference_value'].label,
+            base_fields['reference_set_by'].label,
+            base_fields['reference_set'].label,
+            base_fields['comment'].label,
+            base_fields['comment'].help_text,
+            qa_admin.ActiveUnitTestInfoFilter.title,
+            *(name for name, opts in qa_admin.UnitTestInfoAdmin.fieldsets if name is not None),
+        ]
+        for value in lazy:
+            with self.subTest(value=str(value)):
+                self.assertIsInstance(value, Promise)
+
+    def test_unit_test_info_admin_strings_follow_active_language(self):
+        with translation.override('fr'):
+            self.assertEqual(str(qa_admin.ActiveUnitTestInfoFilter.title), "Affectations d'unités actives")
+            names = [str(name) for name, opts in qa_admin.UnitTestInfoAdmin.fieldsets if name is not None]
+        self.assertEqual(names, ['Référence et tolérance', 'Historique'])

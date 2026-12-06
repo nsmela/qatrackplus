@@ -142,15 +142,15 @@ def parse_reference_number(value):
 class UnitTestInfoForm(forms.ModelForm):
     """Form for UnitTestInfo model"""
 
-    reference_value = forms.CharField(label=_("New reference value"), required=False)
-    reference_set_by = forms.CharField(label=_("Set by"), required=False)
-    reference_set = forms.CharField(label=_("Date"), required=False)
+    reference_value = forms.CharField(label=_l("New reference value"), required=False)
+    reference_set_by = forms.CharField(label=_l("Set by"), required=False)
+    reference_set = forms.CharField(label=_l("Date"), required=False)
     test_type = forms.CharField(required=False)
     comment = forms.CharField(
         label=_l("Comment"),
         widget=forms.Textarea,
         required=False,
-        help_text=_("Include an optional comment about why this reference/tolerance is being updated")
+        help_text=_l("Include an optional comment about why this reference/tolerance is being updated")
     )
 
     class Meta:
@@ -566,7 +566,7 @@ class ActiveUnitTestInfoFilter(admin.SimpleListFilter):
     NOTACTIVE = 'notactive'
     ACTIVE = 'active'
 
-    title = _('Active Unit Assignments')
+    title = _l('Active Unit Assignments')
 
     # Parameter for the filter that will be used in the URL query.
     parameter_name = 'activeassignment'
@@ -660,7 +660,7 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
             )
         }),
         (
-            _('Reference & Tolerance'), {
+            _l('Reference & Tolerance'), {
                 'fields': (
                     'test_type',
                     'reference_set_by',
@@ -671,7 +671,7 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
                 ),
             }
         ),
-        (_('History'), {
+        (_l('History'), {
             'fields': ('history',),
         }),
     )
