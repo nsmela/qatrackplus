@@ -9,6 +9,7 @@ hidden only while the nav sidebar is open on a wide window.
 """
 import re
 
+from django.contrib.sites.models import Site
 from django.test import TestCase
 from django.urls import reverse
 
@@ -89,3 +90,37 @@ class TestSitesAppIndexBreadcrumb(TestCase):
         crumbs = self._breadcrumbs(HTTP_ACCEPT_LANGUAGE="fr")
         assert crumbs.endswith("Sites Web")
         assert "Websites" not in crumbs
+
+    def test_spanish(self):
+        # Spanish translates the Sites app's own name ("Sitios"), which the checks must not depend on
+        crumbs = self._breadcrumbs(HTTP_ACCEPT_LANGUAGE="es")
+        assert crumbs.endswith("Sitios web")
+
+
+class TestSitesChangePagesBreadcrumbs(TestCase):
+    """The Sites change list and change form say "Websites" for the app and the model in every language.
+
+    They used to compare the app's and model's verbose names, which are translated ("Sitios" in Spanish).
+    """
+
+    setUp = TestSitesAppIndexBreadcrumb.setUp
+    _breadcrumbs = TestSitesAppIndexBreadcrumb._breadcrumbs
+
+    def _crumbs_for(self, url, lang=None):
+        self.url = url
+        headers = {"HTTP_ACCEPT_LANGUAGE": lang} if lang else {}
+        return self._breadcrumbs(**headers)
+
+    def _urls(self):
+        site = Site.objects.get_current()
+        return (reverse("admin:sites_site_changelist"), reverse("admin:sites_site_change", args=[site.pk]))
+
+    def test_english_pages(self):
+        for url in self._urls():
+            assert self._crumbs_for(url).count("Websites") == 2, url
+
+    def test_spanish_pages(self):
+        for url in self._urls():
+            crumbs = self._crumbs_for(url, "es")
+            assert crumbs.count("Sitios web") == 2, (url, crumbs)
+            assert "Websites" not in crumbs
