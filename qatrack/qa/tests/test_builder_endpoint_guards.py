@@ -1,5 +1,7 @@
 """The Test List builder's helper endpoints: malformed ids, permissions, and lazy form labels."""
 
+from unittest import mock
+
 from django.contrib.auth.models import Permission
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
@@ -65,6 +67,117 @@ class TestBuilderEndpointsRejectMalformedIds(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn('name="index" value="0"', resp.content.decode())
 
+    def test_swap_card_ignores_malformed_sublist_id_and_order(self):
+        for bad in ('abc', '-1', '1.5', HUGE_IDS[0]):
+            with self.subTest(value=bad):
+                resp = self.client.get(
+                    self.card_url,
+                    {'child_id': self.child.pk, 'index': 2, 'swap': '1', 'sublist_id': bad, 'order': bad},
+                )
+                self.assertEqual(resp.status_code, 200)
+                content = resp.content.decode()
+                self.assertIn('name="children-2-id" id="id_children-2-id" value=""', content)
+                self.assertNotIn(bad, content)
+
+    def test_search_sublists_ignores_malformed_current_id(self):
+        url = reverse('admin:qa_testlist_search_sublists')
+        for bad in ('abc', '-1', '1.5', *HUGE_IDS):
+            with self.subTest(current_id=bad):
+                resp = self.client.get(url, {'current_id': bad})
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn('data-child-id="%d"' % self.child.pk, resp.content.decode())
+
+    def test_duplicate_test_post_malformed_index_and_test_list_id(self):
+        resp = self.client.post(
+            reverse('admin:qa_testlist_duplicate_test'),
+            {'source_test_id': self.test.pk, 'new_name': 'guard copy', 'index': 'x"y', 'test_list_id': 'nope'},
+        )
+        self.assertEqual(resp.status_code, 200)
+        content = resp.content.decode()
+        self.assertIn('name="testlistmembership_set-0-test_list"', content)
+        self.assertIn('id="id_testlistmembership_set-0-test_list" value=""', content)
+        self.assertNotIn('nope', content)
+
+
+# Larger than any database integer column: 2**63 + 5, and forty nines.
+HUGE_IDS = ('9223372036854775813', '9' * 40)
+
+
+class TestBuilderEndpointsRejectOversizedIds(TestCase):
+    """An id too big for the database is not found, rather than an overflow error (a 500)."""
+
+    def setUp(self):
+        create_user(is_superuser=True, uname='user', pwd='pwd')
+        self.client.login(username='user', password='pwd')
+        self.test = qa_utils.create_test(name='big id test')
+        self.child = qa_utils.create_test_list(name='big id child')
+        self.unit = qa_utils.create_unit()
+
+    def _assert_status(self, expected, method, url, data_for):
+        for huge in HUGE_IDS:
+            with self.subTest(url=url, id=huge):
+                self.assertEqual(getattr(self.client, method)(url, data_for(huge)).status_code, expected)
+
+    def test_add_test_row(self):
+        self._assert_status(404, 'get', reverse('admin:qa_testlist_add_test_row'), lambda h: {'test_id': h})
+
+    def test_add_sublist_card(self):
+        url = reverse('admin:qa_testlist_add_sublist_card')
+        self._assert_status(404, 'get', url, lambda h: {'child_id': h})
+        self._assert_status(404, 'get', url, lambda h: {'child_id': h, 'swap': '1'})
+
+    def test_duplicate_test(self):
+        url = reverse('admin:qa_testlist_duplicate_test')
+        self._assert_status(404, 'get', url, lambda h: {'test_id': h})
+        before = qa_models.Test.objects.count()
+        self._assert_status(404, 'post', url, lambda h: {'source_test_id': h, 'new_name': 'big copy'})
+        self.assertEqual(qa_models.Test.objects.count(), before)
+
+    def test_machine_values(self):
+        url = reverse('admin:qa_testlist_machine_values')
+        self._assert_status(404, 'get', url, lambda h: {'unit': h})
+        # oversized test and test list ids are simply left out
+        self._assert_status(200, 'get', url, lambda h: {'unit': self.unit.pk, 'tests': h, 'test_list': h})
+        resp = self.client.get(url, {'unit': self.unit.pk, 'tests': '%s,%d' % (HUGE_IDS[0], self.test.pk)})
+        self.assertEqual(list(resp.json()['tests']), [str(self.test.pk)])
+
+    def test_machine_ref_tol(self):
+        for huge in HUGE_IDS:
+            with self.subTest(id=huge):
+                url = '%s%s/' % (reverse('admin:qa_testlist_machine_ref_tol', args=[1])[:-2], huge)
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_assign_machine(self):
+        url = reverse('admin:qa_testlist_assign_machine')
+        self._assert_status(404, 'get', url, lambda h: {'test_list': h})
+        self._assert_status(404, 'post', url, lambda h: {'test_list': h})
+
+    def test_new_tolerance(self):
+        url = reverse('admin:qa_testlist_new_tolerance')
+        self._assert_status(404, 'get', url, lambda h: {'uti': h})
+        self._assert_status(404, 'post', url, lambda h: {'uti': h})
+
+
+class TestIdParam(TestCase):
+    """The one parser every builder id goes through."""
+
+    def test_only_plain_digits_count(self):
+        for raw in ('+1', ' 5 ', '1_0', '\u0661\u0662', '-1', '1.5', '', None, True, 1.0):
+            with self.subTest(raw=raw):
+                self.assertIsNone(qa_admin._int_param(raw))
+        self.assertEqual(qa_admin._int_param('12'), 12)
+        self.assertEqual(qa_admin._int_param(12), 12)
+
+    def test_bounded_by_the_databases_column_range(self):
+        """PostgreSQL's integer primary keys stop at 2**31 - 1; a larger id is not found, not a DataError."""
+        with mock.patch.object(qa_admin.connection.ops, 'integer_field_range', return_value=(-(2**31), 2**31 - 1)):
+            self.assertEqual(qa_admin._id_param(str(2**31 - 1), qa_models.Test), 2**31 - 1)
+            self.assertIsNone(qa_admin._id_param(str(2**31), qa_models.Test))
+        # SQLite reports no range: the 64-bit limit applies
+        with mock.patch.object(qa_admin.connection.ops, 'integer_field_range', return_value=(None, None)):
+            self.assertEqual(qa_admin._id_param(str(2**63 - 1), qa_models.Test), 2**63 - 1)
+            self.assertIsNone(qa_admin._id_param(str(2**63), qa_models.Test))
+
 
 class TestBuilderEndpointPermissions(TestCase):
     """The builder's read-only helpers need the same permissions as the page that calls them."""
@@ -125,6 +238,13 @@ class TestBuilderEndpointPermissions(TestCase):
         statuses = {name: self._status(method, url, data) for name, method, url, data in self.builder_requests}
         self.assertEqual(statuses.pop('description preview'), 200)
         self.assertEqual(set(statuses.values()), {403})
+
+    def test_view_test_alone_opens_the_description_preview(self):
+        """The Test change page opens read-only with view permission, preview included."""
+        self._grant(qa_models.Test, 'view_test')
+        name, method, url, data = self.builder_requests[0]
+        self.assertEqual(self._status(method, url, data), 200)
+        self.assertEqual(self._status('get', reverse('admin:qa_testlist_search_tests'), {}), 403)
 
     def test_non_staff_permission_holder_still_redirected(self):
         """admin_view still applies on top: a non-staff user is redirected to the login page."""

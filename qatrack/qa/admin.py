@@ -16,7 +16,7 @@ from django.contrib.admin.options import IS_POPUP_VAR
 from django.contrib.admin.templatetags.admin_urls import add_preserved_filters
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import NON_FIELD_ERRORS
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import (
     Http404,
@@ -1248,7 +1248,7 @@ class SublistInlineFormSet(forms.models.BaseInlineFormSet):
                 # the posted child on a re-render, or the next save would undo it
                 posted_child = form.data.get(form.add_prefix("child")) if form.is_bound else None
                 if posted_child and str(posted_child) != str(form.instance.child_id):
-                    child = models.TestList.objects.filter(pk=_int_param(posted_child, 0)).first() or child
+                    child = models.TestList.objects.filter(pk=_id_param(posted_child, models.TestList)).first() or child
                 form.sublist_meta = get_sublist_metadata(
                     child,
                     sublist_pk=form.instance.pk,
@@ -1696,13 +1696,10 @@ def testlist_search_sublists(request):
     if not can_open_testlist_builder(request):
         return _testlist_builder_forbidden()
     q = (request.GET.get("q") or "").strip()
-    current_id = request.GET.get("current_id")
+    current_id = _id_param(request.GET.get("current_id"), models.TestList)
     qs = models.TestList.objects.all()
-    if current_id:
-        try:
-            qs = qs.exclude(pk=int(current_id))
-        except (ValueError, TypeError):
-            pass
+    if current_id is not None:
+        qs = qs.exclude(pk=current_id)
     if q:
         qs = qs.filter(Q(name__icontains=q) | Q(slug__icontains=q))[:25]
     else:
@@ -1737,7 +1734,7 @@ def testlist_add_test_row(request):
     """
     if not can_open_testlist_builder(request):
         return _testlist_builder_forbidden()
-    test_id = _int_param(request.GET.get("test_id"))
+    test_id = _id_param(request.GET.get("test_id"), models.Test)
     if test_id is None:
         raise Http404(_("Test not found"))
     index = _int_param(request.GET.get("index"), 0)
@@ -1753,13 +1750,34 @@ def testlist_add_test_row(request):
     })
 
 
-def _int_param(value, default=None):
-    """``value`` as a non-negative int, or ``default`` if it isn't one."""
-    try:
-        value = int(value)
-    except (TypeError, ValueError):
+# The largest number any supported database stores in an integer column (signed 64-bit).
+MAX_DB_INT = 2**63 - 1
+
+
+def _int_param(value, default=None, maximum=MAX_DB_INT):
+    """``value`` as a whole number from 0 to ``maximum``, or ``default`` if it isn't one.
+
+    Only plain digits count: int() would also take "+1", " 1 ", "1_0" and other
+    scripts' digits, none of which the builder ever sends.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        number = value
+    elif isinstance(value, str) and value.isascii() and value.isdigit():
+        number = int(value)
+    else:
         return default
-    return value if value >= 0 else default
+    return number if number <= maximum else default
+
+
+def _id_param(value, model):
+    """``value`` as a primary key ``model`` could have, or None if it can't be one.
+
+    Ids from a request can be any size. One beyond what the database stores for
+    that column makes the query itself fail (an overflow on SQLite, an out of range
+    error on PostgreSQL), so it's treated as not found before any query is made.
+    """
+    low, high = connection.ops.integer_field_range(model._meta.pk.get_internal_type())
+    return _int_param(value, maximum=MAX_DB_INT if high is None else min(high, MAX_DB_INT))
 
 
 def testlist_add_sublist_card(request):
@@ -1773,7 +1791,7 @@ def testlist_add_sublist_card(request):
     """
     if not can_open_testlist_builder(request):
         return _testlist_builder_forbidden()
-    child_id = _int_param(request.GET.get("child_id"))
+    child_id = _id_param(request.GET.get("child_id"), models.TestList)
     if child_id is None:
         raise Http404(_("Test list not found"))
     index = _int_param(request.GET.get("index"), 0)
@@ -1782,7 +1800,7 @@ def testlist_add_sublist_card(request):
     if request.GET.get("swap") == "1":
         sublist_meta = get_sublist_metadata(
             child,
-            sublist_pk=_int_param(request.GET.get("sublist_id")),
+            sublist_pk=_id_param(request.GET.get("sublist_id"), models.Sublist),
             order=_int_param(request.GET.get("order"), index),
             outline=request.GET.get("outline") in ("1", "true", "on"),
         )
@@ -1849,9 +1867,8 @@ def _visible_source_test(request, test_id):
     test_admin = admin.site._registry.get(models.Test)
     if test_admin is None or not test_admin.has_view_permission(request):
         return HttpResponseForbidden(_("You don't have permission to view tests. No test was created."))
-    try:
-        test_id = int(test_id)
-    except (TypeError, ValueError):
+    test_id = _id_param(test_id, models.Test)
+    if test_id is None:
         raise Http404(_("Test not found"))
     source = get_object_or_404(test_admin.get_queryset(request).select_related("category"), pk=test_id)
     if not test_admin.has_view_permission(request, source):
@@ -2157,15 +2174,15 @@ def testlist_machine_values(request):
         return HttpResponseForbidden(_("You don't have permission to view references and tolerances."))
 
     try:
-        unit = Unit.objects.get(pk=int(request.GET.get("unit", "")))
-    except (ValueError, TypeError, Unit.DoesNotExist):
+        unit = Unit.objects.get(pk=_id_param(request.GET.get("unit"), Unit))
+    except Unit.DoesNotExist:
         raise Http404(_("Unit not found"))
 
     test_ids = []
     for raw in (request.GET.get("tests") or "").split(","):
-        raw = raw.strip()
-        if raw.isdigit() and int(raw) not in test_ids:
-            test_ids.append(int(raw))
+        test_id = _id_param(raw.strip(), models.Test)
+        if test_id is not None and test_id not in test_ids:
+            test_ids.append(test_id)
 
     tests = {str(tid): None for tid in test_ids}
     utis = models.UnitTestInfo.objects.filter(unit=unit, test_id__in=test_ids).select_related(
@@ -2190,9 +2207,9 @@ def testlist_machine_values(request):
         "utc_url": None,
         "via": None,
     }
-    test_list_id = request.GET.get("test_list", "")
-    if test_list_id.isdigit():
-        test_list = models.TestList.objects.filter(pk=int(test_list_id)).first()
+    test_list_id = _id_param(request.GET.get("test_list"), models.TestList)
+    if test_list_id is not None:
+        test_list = models.TestList.objects.filter(pk=test_list_id).first()
         direct, through = get_testlist_scope_units(test_list)
         for entry in direct + through:
             if entry["unit_id"] == unit.pk:
@@ -2264,7 +2281,8 @@ def testlist_machine_ref_tol(request, uti_id):
         )
 
     uti = get_object_or_404(
-        models.UnitTestInfo.objects.select_related("unit", "test", "reference", "tolerance"), pk=uti_id,
+        models.UnitTestInfo.objects.select_related("unit", "test", "reference", "tolerance"),
+        pk=_id_param(uti_id, models.UnitTestInfo),
     )
     test_name = uti.test.get_display_name()
     # before the form runs: validating a POST puts the posted tolerance on `uti`
@@ -2330,8 +2348,8 @@ def testlist_assign_machine(request):
 
     raw_id = request.POST.get("test_list") if request.method == "POST" else request.GET.get("test_list")
     try:
-        test_list = models.TestList.objects.get(pk=int(raw_id or ""))
-    except (ValueError, TypeError, models.TestList.DoesNotExist):
+        test_list = models.TestList.objects.get(pk=_id_param(raw_id, models.TestList))
+    except models.TestList.DoesNotExist:
         raise Http404(_("Test list not found"))
 
     tl_ct = ContentType.objects.get_for_model(models.TestList)
@@ -2506,8 +2524,8 @@ class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserM
     def _save_as_source(request):
         """The test list a "Save As…" copy was made from (or None)."""
         try:
-            return models.TestList.objects.get(pk=int(request.POST.get("_saveas_source", "")))
-        except (ValueError, TypeError, models.TestList.DoesNotExist):
+            return models.TestList.objects.get(pk=_id_param(request.POST.get("_saveas_source"), models.TestList))
+        except models.TestList.DoesNotExist:
             return None
 
     def get_inlines(self, request, obj):
@@ -3391,8 +3409,10 @@ UTC_SEARCH_LIMIT = 25
 def _utc_collection_type(raw_id):
     """The ContentType with this (posted) id when it is Test List or Test List Cycle, else None."""
     try:
-        return ContentType.objects.get(pk=int(raw_id), app_label="qa", model__in=UTC_COLLECTION_MODELS)
-    except (ValueError, TypeError, ContentType.DoesNotExist):
+        return ContentType.objects.get(
+            pk=_id_param(raw_id, ContentType), app_label="qa", model__in=UTC_COLLECTION_MODELS,
+        )
+    except ContentType.DoesNotExist:
         return None
 
 
@@ -3403,8 +3423,8 @@ def _utc_collection(raw_type_id, raw_object_id):
         return None, None
     model = ct.model_class()
     try:
-        return ct, model.objects.get(pk=int(raw_object_id))
-    except (ValueError, TypeError, model.DoesNotExist):
+        return ct, model.objects.get(pk=_id_param(raw_object_id, model))
+    except model.DoesNotExist:
         return ct, None
 
 
@@ -3774,7 +3794,7 @@ def _cycle_rows(formset):
         posted_test_list = form["test_list"].value() if "test_list" in form.fields else None
         if not form.instance.pk and posted_test_list in (None, ""):
             continue
-        test_list_pk = _int_param(posted_test_list)
+        test_list_pk = _id_param(posted_test_list, models.TestList)
         if test_list_pk is None:
             test_list_pk = form.instance.test_list_id
         order = _int_param(form["order"].value()) if "order" in form.fields else form.instance.order
@@ -3944,14 +3964,14 @@ class TestListCycleAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachment
         and fk as the rows Django renders), so it saves like any other row once the
         page bumps TOTAL_FORMS.
         """
-        cycle_pk = _int_param(request.GET.get("cycle"))
+        cycle_pk = _id_param(request.GET.get("cycle"), self.model)
         cycle = self.model.objects.filter(pk=cycle_pk).first() if cycle_pk else None
         inline = TestListCycleMembershipInline(self.model, self.admin_site)
         # the same rule as the page's Add Test List button (qcy_can_add_rows): the
         # membership model has permissions of its own
         if not (self._can_edit_days(request) and inline.has_add_permission(request, cycle)):
             return HttpResponseForbidden(_("You don't have permission to change test list cycles."))
-        test_list = get_object_or_404(_cycle_test_lists_with_counts(), pk=_int_param(request.GET.get("test_list"), 0))
+        test_list = get_object_or_404(_cycle_test_lists_with_counts(), pk=_id_param(request.GET.get("test_list"), models.TestList))
         index = _int_param(request.GET.get("index"), 0)
 
         FormSet = inline.get_formset(request, cycle)
@@ -4679,8 +4699,8 @@ def testlist_new_tolerance(request):
 
     raw_id = request.POST.get("uti") if request.method == "POST" else request.GET.get("uti")
     try:
-        uti = models.UnitTestInfo.objects.select_related("test", "unit").get(pk=int(raw_id or ""))
-    except (ValueError, TypeError, models.UnitTestInfo.DoesNotExist):
+        uti = models.UnitTestInfo.objects.select_related("test", "unit").get(pk=_id_param(raw_id, models.UnitTestInfo))
+    except models.UnitTestInfo.DoesNotExist:
         raise Http404(_("Unit test info not found"))
 
     types = new_tolerance_types(uti.test)
