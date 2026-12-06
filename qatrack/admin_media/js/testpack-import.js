@@ -42,6 +42,41 @@ var dataTablesLanguage = {
     }
 };
 
+// A test pack is a file someone sent you, so nothing in it can be trusted.
+// DataTables writes each cell's data into the page as HTML, which would let a
+// name or description written as markup run script on this page. These render
+// functions show every value as plain text instead. They only change what is
+// displayed: sorting, searching and the hidden key column the form posts back
+// all still see the original values.
+function escapeHtml(text){
+    return text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+// String() first: a crafted pack can give an array or object where a string
+// belongs, and the browser would turn that into its unescaped text later.
+function asText(value){
+    return value === null || value === undefined ? "" : String(value);
+}
+
+function renderText(data, type){
+    return type === "display" ? escapeHtml(asText(data)) : data;
+}
+
+// Descriptions are HTML written by the exporting site's staff. Show them the
+// way the Export Test Pack page does (Django's striptags, then escaped): the
+// tags removed, and what is left shown as text.
+function renderDescription(data, type){
+    return type === "display" ? escapeHtml(asText(data).replace(/<[^>]*>/g, "")) : data;
+}
+
+// Column 0 is the hidden object key; the description is the last column
+var descriptionColumns = {testlistcycles: 2, testlists: 2, tests: 4};
+
 function selectedSummary(all, count){
     if (all){
         return gettext("All");
@@ -75,6 +110,11 @@ for (var i=0; i < tables.length; i++){
               }
             },
             {extend: "pageLength", className: "button"},
+        ],
+        // The first matching entry wins, so the description keeps its own renderer
+        columnDefs: [
+            {targets: descriptionColumns[tables[i]], render: renderDescription},
+            {targets: "_all", render: renderText}
         ],
         dom: 'Bfrtip',
         language: dataTablesLanguage,

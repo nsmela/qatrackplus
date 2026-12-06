@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -1410,3 +1411,90 @@ class TestStringToleranceChoices(BaseQATests):
 
         assert str(self.abs_tol) in options, options
         assert str(self.mc_tol) not in options, options
+
+
+@pytest.mark.selenium
+class TestTestPackImportShowsTextNotMarkup(BaseQATests):
+    """A test pack's names and descriptions must not run as HTML on the import page.
+
+    A .tpk is a file an admin receives from somewhere else, so its contents are
+    untrusted. The import page lists what is in it with DataTables, which writes
+    cell data into the page as HTML, so an image tag with an onerror handler in
+    a test's name used to run its script as soon as the file was chosen.
+
+    This calls the page's own loadTestPack() with a crafted pack rather than
+    going through the file picker: that is the code that builds the tables, and
+    it keeps the test free of temporary files. It checks every cell node
+    DataTables made, the hidden key column included - a detached cell still
+    loads an <img>, so its onerror would still fire.
+    """
+
+    MARKUP = '<img src="x" onerror="window.tpkInjected = true">'
+
+    def build_pack(self):
+        def entry(key, **fields):
+            return json.dumps({'key': key, 'object': {'fields': fields}})
+
+        markup = self.MARKUP
+        return {
+            'meta': {'version': '4.0.0', 'name': 'pack', 'contact': 'someone', 'description': 'pack'},
+            'objects': {
+                'tests': [
+                    entry(
+                        markup,
+                        name=markup,
+                        category=[markup],
+                        type=models.SIMPLE,
+                        description='<p>Check the <b>output</b></p>' + markup,
+                    )
+                ],
+                # A list where a string belongs must not slip past the escaping
+                'testlists': [entry('tl', name=[markup], description=markup)],
+                'testlistcycles': [entry('cycle', name=markup, description=None)],
+            },
+        }
+
+    def test_pack_values_are_shown_as_text(self):
+        self.login()
+        self.open(reverse('admin:qa_import_testpack'))
+        self.wait.until(
+            lambda d: d.execute_script(
+                "return typeof window.loadTestPack === 'function'"
+                " && typeof window.jQuery !== 'undefined'"
+                " && jQuery.fn.dataTable.isDataTable('#tests-table');"
+            ),
+            'the test pack tables to be set up',
+        )
+
+        result = self.driver.execute_script(
+            """
+            loadTestPack(arguments[0]);
+            var out = {images: 0, rows: {}, keys: {}};
+            ['tests', 'testlists', 'testlistcycles'].forEach(function (name) {
+                var table = jQuery('#' + name + '-table').DataTable();
+                table.cells().nodes().each(function (td) {
+                    out.images += td.querySelectorAll('img').length;
+                });
+                out.rows[name] = Array.prototype.map.call(
+                    document.querySelectorAll('#' + name + '-table tbody tr:first-child td'),
+                    function (td) { return td.textContent; }
+                );
+                out.keys[name] = table.column(0).data().toArray();
+            });
+            out.injected = window.tpkInjected === true;
+            return out;
+            """,
+            self.build_pack(),
+        )
+
+        assert result['images'] == 0, 'markup from the test pack was turned into elements: %r' % result
+        assert not result['injected'], result
+
+        # What the pack said is shown literally, with descriptions' tags removed
+        # as on the Export Test Pack page ...
+        assert result['rows']['tests'] == [self.MARKUP, self.MARKUP, 'Simple Numerical', 'Check the output'], result
+        assert result['rows']['testlists'] == [self.MARKUP, ''], result
+        assert result['rows']['testlistcycles'] == [self.MARKUP, ''], result
+
+        # ... and the keys the form posts back are untouched
+        assert result['keys']['tests'] == [self.MARKUP], result
