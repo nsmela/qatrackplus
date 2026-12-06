@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib.contenttypes.models import ContentType
+from django.db import transaction
 from django.utils.translation import gettext as _
 
 from qatrack.qa import models
@@ -46,7 +47,19 @@ class CopyReferencesAndTolerancesForm(forms.Form):
         choices = [('', '---------')] + list(testlistchoices) + list(testlistcyclechoices)
         self.fields['source_testlist'].choices = choices
 
-    def save(self):
+    def save(self, user):
+        """Copy the references and tolerances, adding to each test's history.
+
+        Only the tests whose reference or tolerance actually changes are saved,
+        each with a history entry by ``user`` saying where the values came from,
+        through the helper the single-test page uses. It all happens in one
+        transaction, so a failure part-way leaves every test as it was.
+        Returns the number of tests changed.
+        """
+        # qatrack.qa.admin imports this module (through the admin views), so
+        # import the shared history helpers here rather than at the top
+        from qatrack.qa.admin import record_unit_test_info_change, reference_value_changed
+
         source_unit = self.cleaned_data.get("source_unit")
         source_testlist = self.cleaned_data.get("source_testlist")
         dest_unit = self.cleaned_data.get("dest_unit")
@@ -57,7 +70,37 @@ class CopyReferencesAndTolerancesForm(forms.Form):
             object_id=source_testlist,
             content_type=ctype,
         )
-        source_utc.copy_references(dest_unit)
+        comment = _("Copied from %(unit)s (%(test_list)s)") % {
+            "unit": source_unit.name,
+            "test_list": source_utc.tests_object.name,
+        }
+        sources = {
+            uti.test_id: uti
+            for uti in models.UnitTestInfo.objects.filter(
+                test__in=source_utc.tests_object.all_tests(), unit=source_unit,
+            ).select_related("reference", "tolerance")
+        }
+        changed = 0
+        with transaction.atomic():
+            dests = models.UnitTestInfo.objects.filter(
+                test_id__in=sources, unit=dest_unit,
+            ).select_related("test", "reference", "tolerance").order_by("pk")
+            for dest in dests:
+                source = sources[dest.test_id]
+                old_reference, old_tolerance = dest.reference, dest.tolerance
+                # an equal value keeps the destination's own Reference
+                if reference_value_changed(old_reference, source.reference, dest.test):
+                    dest.reference = source.reference
+                dest.tolerance = source.tolerance
+                if dest.reference == old_reference and dest.tolerance == old_tolerance:
+                    continue
+                dest.save(update_fields=["reference", "tolerance"])
+                record_unit_test_info_change(
+                    dest, old_reference, old_tolerance, comment, user, ("reference_value", "tolerance"),
+                    only_if_changed=True,
+                )
+                changed += 1
+        return changed
 
     def clean_content_type(self):
         ct = self.cleaned_data.get('content_type')

@@ -370,8 +370,16 @@ class UnitTestInfoForm(forms.ModelForm):
                 created_by=user,
                 modified_by=user,
             )
-            ref.save()
-            instance.reference = ref
+            current = instance.reference if instance.reference_id else None
+            if current is not None and not reference_value_changed(current, ref, instance.test):
+                # The same value typed again (e.g. "100.0" for 100): keep the
+                # current Reference rather than saving a copy of it. The history
+                # helper uses the same comparison, so the Reference only changes
+                # when the history says it did.
+                pass
+            else:
+                ref.save()
+                instance.reference = ref
         else:
             # A value the form showed was emptied on purpose (only possible in the
             # builder's dialog, which starts with the current value filled in).
@@ -403,28 +411,40 @@ def reference_value_changed(old_reference, new_reference, test=None):
     return old_reference.type != new_reference.type
 
 
-def record_unit_test_info_change(uti, old_reference, old_tolerance, comment, user, changed_fields):
+def record_unit_test_info_change(
+    uti, old_reference, old_tolerance, comment, user, changed_fields, only_if_changed=False,
+):
     """Add a history entry (UnitTestInfoChange) for a reference/tolerance change.
 
-    Shared by the UnitTestInfo admin page and the test list builder's Reference
-    and Tolerance dialog, so both keep the same history. ``changed_fields`` is the
-    form's ``changed_data``; nothing is recorded unless the comment, reference or
-    tolerance was touched. ``reference_changed`` is only set when the reference
-    value actually differs (see ``reference_value_changed``); tolerances are
-    picked from shared records, so comparing them directly is already accurate.
-    Returns the new entry, or None.
+    Shared by every page that changes a reference or tolerance (the UnitTestInfo
+    admin page, the test list builder's Reference and Tolerance dialog, the Set
+    References & Tolerances action and Copy References & Tolerances), so they all
+    keep the same history. ``changed_fields`` is the form's ``changed_data``;
+    nothing is recorded unless the comment, reference or tolerance was touched.
+    ``reference_changed`` is only set when the reference value actually differs
+    (see ``reference_value_changed``); tolerances are picked from shared records,
+    so comparing them directly is already accurate.
+
+    The single-test pages record a comment on its own (a note about a value that
+    stays as it is). The pages that change many tests at once pass
+    ``only_if_changed=True`` instead, so a test whose reference and tolerance
+    were already the new ones gets no entry. Returns the new entry, or None.
     """
     if not uti or not uti.pk:
         return None
     if not any(k in changed_fields for k in ('comment', 'reference_value', 'tolerance')):
         return None
+    reference_changed = reference_value_changed(old_reference, uti.reference, uti.test)
+    tolerance_changed = old_tolerance != uti.tolerance
+    if only_if_changed and not (reference_changed or tolerance_changed):
+        return None
     return models.UnitTestInfoChange.objects.create(
         unit_test_info=uti,
         comment=comment,
         reference=old_reference,
-        reference_changed=reference_value_changed(old_reference, uti.reference, uti.test),
+        reference_changed=reference_changed,
         tolerance=old_tolerance,
-        tolerance_changed=old_tolerance != uti.tolerance,
+        tolerance_changed=tolerance_changed,
         changed_by=user,
     )
 
@@ -833,9 +853,10 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
 
         Every selected test is validated with UnitTestInfoForm (the single-test
         page's rules) before anything is saved; then all of them are saved in one
-        transaction, each with a history entry. If any test fails, nothing is saved
-        and the page shows why. The tests must all be of one kind (numerical,
-        Boolean or string), so one tolerance can suit them all.
+        transaction, and each test whose reference or tolerance really changed gets
+        a history entry (one already on the new values gets none). If any test
+        fails, nothing is saved and the page shows why. The tests must all be of
+        one kind (numerical, Boolean or string), so one tolerance can suit them all.
         """
         def selected():
             return list(
@@ -888,7 +909,7 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
                             old_reference, old_tolerance = old[uti.pk]
                             record_unit_test_info_change(
                                 saved, old_reference, old_tolerance, form.cleaned_data.get("comment"), request.user,
-                                uti_form.changed_data,
+                                uti_form.changed_data, only_if_changed=True,
                             )
                     self.message_user(request, ngettext(
                         "Set the reference and tolerance for %(count)d test.",

@@ -271,7 +271,7 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
             return self.render_to_response(self.get_context_data(form=form))
         elif stage == '2' and self.request.POST.get('confirm') == 'Confirm':
             try:
-                form.save()
+                form.save(self.request.user)
                 messages.success(self.request, _("References and tolerances copied successfully"))
                 return super().form_valid(form)
             except Exception as e:
