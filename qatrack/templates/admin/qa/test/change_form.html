@@ -336,5 +336,6 @@
 {% endif %}
 {% endblock %}
 
-{# One save button group, in the title row at the top, so Django's bottom submit row isn't shown. #}
-{% block submit_buttons_bottom %}{% if change and not has_change_permission %}{{ block.super }}{% endif %}{% endblock %}
+{# One button group, in the title row at the top, so Django's bottom submit row isn't shown, #}
+{# for view-only users either: its Close and Save as new would contradict the title row's Back. #}
+{% block submit_buttons_bottom %}{% endblock %}

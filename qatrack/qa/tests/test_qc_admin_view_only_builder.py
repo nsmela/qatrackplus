@@ -85,6 +85,98 @@ class TestTestListViewOnly(TestCase):
         assert soup.find(id='tl-header-add-sublist-btn')
 
 
+class TestTestListViewOnlyContents(TestCase):
+    """What a view-only user sees in the Test List page's Details card, rows and control bar."""
+
+    def setUp(self):
+        self.tl = qa_utils.create_test_list(name='Daily Linac QC')
+        self.tl.slug = 'daily-linac-qc'
+        self.tl.description = '<b>Run</b> every morning'
+        self.tl.warning_message = ''
+        self.tl.save()
+        qa_utils.create_test_list_membership(test_list=self.tl, test=qa_utils.create_test(name='Output'))
+        child = qa_utils.create_test_list(name='Imaging Checks')
+        qa_utils.create_test_list_membership(test_list=child, test=qa_utils.create_test(name='Contrast'))
+        qa_utils.create_sublist(parent_test_list=self.tl, child_test_list=child, order=1)
+        self.url = reverse('admin:qa_testlist_change', args=(self.tl.pk,))
+
+    def _view_only(self):
+        _login(self.client, 'viewer', *TL_VIEW, 'add_test')
+        return _soup(self.client.get(self.url))
+
+    def test_details_card_shows_the_saved_values_as_text(self):
+        card = self._view_only().find(id='tl-details-card')
+        assert not card.select('input, textarea, select')
+        values = {
+            el.find_parent(class_='tlb-field')['class'][1]: el.get_text(' ', strip=True)
+            for el in card.select('.tl-readonly-value')
+        }
+        assert values['field-name'] == 'Daily Linac QC'
+        assert values['field-slug'] == 'daily-linac-qc'
+        # escaped, as Django shows a read-only field: the markup is text, not HTML
+        assert values['field-description'] == '<b>Run</b> every morning'
+        assert values['field-warning_message'] == 'Not specified'
+        assert 'field-id' not in values
+        # the admin's empty "Sublist Memberships" fieldset adds nothing
+        assert 'Sublist Memberships' not in card.get_text()
+
+    def test_rows_have_no_reordering_or_changing(self):
+        soup = self._view_only()
+        card = soup.find(id='tl-tests-card')
+        assert len(card.select('tr.tl-test-row')) == 1
+        assert len(card.select('tr.tl-sublist-row')) == 1
+        assert not card.select('.tl-drag-handle')
+        assert not card.select('.tl-btn-change-sublist')
+        assert not card.select('.tl-duplicate-test-btn')
+        outline = card.select_one('.tl-sublist-outline-checkbox')
+        assert outline.has_attr('disabled')
+        # the read-only sublist's tests are still listed
+        assert 'Contrast' in card.get_text()
+
+    def test_control_bar_and_dialogs_say_viewing(self):
+        soup = self._view_only()
+        assert soup.select_one('.tl-control-label').get_text(strip=True) == 'Viewing'
+        assert soup.find(id='tl-machine-scope-select')['aria-label'] == 'Viewing'
+        assert soup.find(id='tl-view-editor-btn').get_text(strip=True) == 'Contents'
+        assert soup.find(id='tl-unsaved-modal') is None
+
+    def test_empty_list_hint_for_a_view_only_user(self):
+        empty = qa_utils.create_test_list(name='Empty')
+        _login(self.client, 'viewer', *TL_VIEW)
+        soup = _soup(self.client.get(reverse('admin:qa_testlist_change', args=(empty.pk,))))
+        hint = soup.find(id='tl-empty-tests-msg').get_text(strip=True)
+        assert hint == 'This test list has no tests or sublists.'
+
+    def test_user_who_can_change_keeps_the_editor(self):
+        _login(self.client, 'editor', *TL_CHANGE, 'add_test')
+        soup = _soup(self.client.get(self.url))
+        card = soup.find(id='tl-details-card')
+        assert card.find(id='id_name')['value'] == 'Daily Linac QC'
+        assert card.find(id='id_description').get_text() == '<b>Run</b> every morning'
+        assert not card.select('.tl-readonly-value')
+        tests = soup.find(id='tl-tests-card')
+        assert len(tests.select('.tl-drag-handle')) == 2
+        assert tests.select('.tl-btn-change-sublist')
+        assert tests.select('.tl-duplicate-test-btn')
+        assert not tests.select_one('.tl-sublist-outline-checkbox').has_attr('disabled')
+        assert soup.select_one('.tl-control-label').get_text(strip=True) == 'Editing'
+        assert soup.find(id='tl-view-editor-btn').get_text(strip=True) == 'Editor'
+        assert soup.find(id='tl-unsaved-modal') is not None
+        assert soup.find(id='tl-empty-tests-msg').get_text(strip=True).startswith('No tests or sublists yet.')
+
+    def test_rows_the_builder_adds_stay_editable(self):
+        """The admin views that render a row or sublist card for the builder have no
+        `change`/`has_change_permission` in their context, and only serve users who
+        can add rows: their cards keep the drag handle and Change button."""
+        create_user(is_superuser=True, uname='super', pwd='pwd')
+        self.client.login(username='super', password='pwd')
+        resp = self.client.get(reverse('admin:qa_testlist_add_sublist_card'), {'child_id': self.tl.pk, 'index': 3})
+        soup = _soup(resp)
+        assert soup.select('.tl-drag-handle')
+        assert soup.select('.tl-btn-change-sublist')
+        assert not soup.select_one('.tl-sublist-outline-checkbox').has_attr('disabled')
+
+
 class TestTestViewOnly(TestCase):
     def setUp(self):
         self.test = qa_utils.create_test(name='Output')
@@ -98,6 +190,17 @@ class TestTestViewOnly(TestCase):
         assert 'Edit Test' not in soup.get_text()
         assert soup.find(id='tst-cancel-btn').get_text(strip=True) == 'Back'
         assert not soup.select('.tl-header-actions button[type=submit]')
+
+    def test_one_set_of_actions_for_a_view_only_user(self):
+        """Django's bottom submit row would add Close (and, with add permission, Save
+        as new) under the title row's Back."""
+        _login(self.client, 'viewer', 'view_test', 'add_test')
+        soup = _soup(self.client.get(self.url))
+        assert not soup.select('.submit-row')
+        assert not soup.select('[name=_saveasnew]')
+        assert 'Close' not in [a.get_text(strip=True) for a in soup.select('#content-main a')]
+        assert soup.find(id='tst-cancel-btn').get_text(strip=True) == 'Back'
+        assert soup.find(id='tst-history-btn') is not None
 
     def test_user_who_can_change_still_sees_edit_and_cancel(self):
         _login(self.client, 'editor', 'view_test', 'change_test')
@@ -119,7 +222,7 @@ class TestBuilderFormsetErrors(TestCase):
         qa_utils.create_sublist(parent_test_list=self.nested, child_test_list=qa_utils.create_test_list(name='Inner'))
         self.test = qa_utils.create_test(name='Output')
 
-    def _post(self):
+    def _post(self, drop=()):
         data = {
             'name': 'New List',
             'slug': 'new-list',
@@ -143,6 +246,8 @@ class TestBuilderFormsetErrors(TestCase):
             'children-0-child': self.nested.pk,
             'children-0-order': 1,
         }
+        for key in drop:
+            del data[key]
         return self.client.post(reverse('admin:qa_testlist_add'), data)
 
     def test_formset_error_is_shown_above_the_table_not_inside_it(self):

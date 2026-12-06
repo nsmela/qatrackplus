@@ -1780,6 +1780,12 @@ ul.messagelist li.error {
   border-radius: 0;
   margin-bottom: 16px;
 }
+/* Details card for a view-only user: each field's saved value as text (no inputs). */
+.tl-details-readonly .tl-readonly-label { font-size: 13px; font-weight: 600; color: #555; }
+.tl-details-readonly .tl-readonly-value { font-size: 14px; line-height: 1.5; color: #333; overflow-wrap: anywhere; }
+.tl-details-readonly .field-slug .tl-readonly-value,
+.tl-details-readonly .field-javascript .tl-readonly-value { font-family: Menlo, Consolas, monospace; font-size: 13px; }
+.tl-details-readonly .tl-readonly-empty { color: #6b6b6b; font-style: italic; }
 /* Formset-level errors of the Tests & Sublists builder, between its header and the
    table: the .errornote banner's colours, with the error icon of .tl-machine-error. */
 .tl-formset-errors {
@@ -4129,21 +4135,21 @@ ul.messagelist li.error {
     var container = document.getElementById("tl-preview-container");
     if (!container) { return; }
 
-    var nameInput = document.getElementById("id_name");
-    var nameVal = nameInput ? nameInput.value.trim() : "";
+    // The field's input, or (a view-only user's page has no inputs) its read-only value
+    function detailValue(name) {
+      var input = document.getElementById("id_" + name);
+      if (input) { return input.value.trim(); }
+      var shown = document.querySelector("#tl-details-card .field-" + name + " .tl-readonly-value");
+      if (!shown || shown.querySelector(".tl-readonly-empty")) { return ""; }
+      return shown.textContent.trim();
+    }
+
+    var nameVal = detailValue("name");
     if (!nameVal) { nameVal = gettext("Untitled Test List"); }
-
-    var slugInput = document.getElementById("id_slug");
-    var slugVal = slugInput ? slugInput.value.trim() : "";
-
-    var descInput = document.getElementById("id_description");
-    var descVal = descInput ? descInput.value.trim() : "";
-
-    var warnInput = document.getElementById("id_warning_message");
-    var warnVal = warnInput ? warnInput.value.trim() : "";
-
-    var jsInput = document.getElementById("id_javascript");
-    var jsVal = jsInput ? jsInput.value.trim() : "";
+    var slugVal = detailValue("slug");
+    var descVal = detailValue("description");
+    var warnVal = detailValue("warning_message");
+    var jsVal = detailValue("javascript");
 
     var html = '<div class="tl-preview-banner">' +
       '<i class="fa fa-eye" aria-hidden="true"></i> ' +
