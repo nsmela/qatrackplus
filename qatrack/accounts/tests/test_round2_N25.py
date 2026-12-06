@@ -44,9 +44,16 @@ class TestPasswordDonePagesSpelling(TestCase):
         resp = self._reset_complete()
         assert resp.status_code == 200
         content = resp.content.decode()
-        # once in the <title>, once in the <h1>
+        # once in the <title>, once in the box header
         assert content.count(CORRECT) >= 2
         self.assert_no_typos(content)
+
+    def test_password_reset_complete_matches_its_siblings(self):
+        """A box with a header, as on the reset done and change done pages, not a bare <h1>"""
+        content = self._reset_complete().content.decode()
+        assert '<div class="box-header">' in content
+        assert '<div class="box-body">' in content
+        assert '<h1>' not in content
 
     @override_settings(LANGUAGE_CODE='fr')
     def test_password_change_done_french(self):
