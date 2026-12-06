@@ -3,8 +3,8 @@ from unittest import mock
 
 import recurrence
 from django.conf import settings
-from django.test import TestCase, override_settings
-from django.utils import timezone, translation
+from django.test import TestCase
+from django.utils import timezone
 
 from qatrack.qa import models
 from qatrack.qa.templatetags import qa_tags
@@ -124,32 +124,6 @@ class TestBooleanToleranceOnOtherTest(TestCase):
     def test_tolerance_for_reference_is_not_applicable(self):
         result = qa_tags.tolerance_for_reference(self.tol, self.ref, self.test)
         self.assertEqual(result, "<span><em>N/A</em></span>")
-
-
-class TestStatusDisplayTranslation(TestCase):
-    """The TEST_STATUS_DISPLAY defaults translate; a site's own wording is left alone"""
-
-    def setUp(self):
-        self.ref = models.Reference(value=1)
-        self.tol = models.Tolerance(type=models.ABSOLUTE, act_low=-2, tol_low=-1, tol_high=1, act_high=2)
-
-    def test_defaults_translate(self):
-        with translation.override("fr"):
-            result = qa_tags.tolerance_for_reference(self.tol, self.ref)
-        self.assertIn("Tolérance entre", result)
-        self.assertNotIn("Tolerance", result)
-
-    @override_settings(TEST_STATUS_DISPLAY={**settings.TEST_STATUS_DISPLAY, "tolerance": "Warn Zone"})
-    def test_site_wording_unchanged(self):
-        with translation.override("fr"):
-            result = qa_tags.tolerance_for_reference(self.tol, self.ref)
-        self.assertIn("Warn Zone entre", result)
-
-    @override_settings(TEST_STATUS_DISPLAY={**settings.TEST_STATUS_DISPLAY, "ok": ""})
-    def test_empty_wording_stays_empty(self):
-        """gettext("") returns the catalogue header, which must never be shown"""
-        with translation.override("fr"):
-            self.assertEqual(qa_tags._status_displays()["ok"], "")
 
 
 class TestToleranceForReference(TestCase):

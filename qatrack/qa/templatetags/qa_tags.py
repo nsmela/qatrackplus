@@ -7,7 +7,6 @@ from django.utils import timezone
 from django.utils.html import conditional_escape, format_html
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
-from django.utils.translation import gettext_noop
 
 from qatrack.qa import models
 from qatrack.qatrack_core import scheduling
@@ -36,37 +35,6 @@ def qa_table_colspan(perms, offset=0):
     perms_to_check = ['can_view_ref_tol', 'can_view_history']
     span = 6 - offset + sum(1 for p in perms_to_check if perms['qa'][p])
     return "%d" % (span)
-
-
-# The shipped defaults of TEST_STATUS_DISPLAY and TEST_STATUS_DISPLAY_SHORT (settings.py), marked here so
-# makemessages adds them to the catalogues. settings.py keeps plain strings: lazy ones there would be
-# evaluated at import time by qa.models and can't go through json.dumps in the context processor.
-_STATUS_DISPLAY_DEFAULTS = (
-    gettext_noop("Fail"),
-    gettext_noop("Not Done"),
-    gettext_noop("Done"),
-    gettext_noop("OK"),
-    gettext_noop("Tolerance"),
-    gettext_noop("Action"),
-    gettext_noop("No Tol Set"),
-    # Translators: short form of "Tolerance", a test status
-    gettext_noop("TOL"),
-    # Translators: short form of "Action", a test status
-    gettext_noop("ACT"),
-    # Translators: short form of "No Tol Set", a test status
-    gettext_noop("NO TOL"),
-)
-
-
-def _status_displays(short=False):
-    """TEST_STATUS_DISPLAY (or its _SHORT form) in the active language.
-
-    The defaults translate. A site's own wording from local_settings.py has no catalogue entry, so
-    gettext gives it back unchanged (unless it happens to match one of the msgids above).
-    """
-    displays = settings.TEST_STATUS_DISPLAY_SHORT if short else settings.TEST_STATUS_DISPLAY
-    # gettext("") would return the catalogue header, so leave empty values alone
-    return {key: _(value) if value else value for key, value in displays.items()}
 
 
 def _interpolate(message, **values):
@@ -110,7 +78,7 @@ def reference_tolerance_span(test, ref, tol):
         # Translators: short form of "No Tolerance Set" shown on Perform QC
         return format_html('<span title="{}">{}</span>', title, _("No Tol"))
 
-    tsd = _status_displays()
+    tsd = settings.TEST_STATUS_DISPLAY
     if tol.type == models.MULTIPLE_CHOICE:
         title = "%s;  %s; %s" % (
             _("%(status)s Values: %(choices)s") % {"status": tsd['ok'], "choices": ", ".join(tol.pass_choices())},
@@ -121,7 +89,7 @@ def reference_tolerance_span(test, ref, tol):
         return format_html('<span><abbr title="{}"><em>{}</em></abbr></span>', title, _("Choice"))
 
     if tol.type in (models.ABSOLUTE, models.PERCENT):
-        tsds = _status_displays(short=True)
+        tsds = settings.TEST_STATUS_DISPLAY_SHORT
         # Translators: L and H stand for Low and High; e.g. "(ACT L, TOL L, TOL H, ACT H) = (-2, -1, 1, 2)"
         title = _("(%(act)s L, %(tol)s L, %(tol)s H, %(act)s H) = %(limits)s") % {
             "act": tsds["action"],
@@ -152,7 +120,7 @@ def tolerance_for_reference(tol, ref, test=None):
     if not ref and tol and tol.type != models.MULTIPLE_CHOICE:
         return ""
 
-    tsd = _status_displays()
+    tsd = settings.TEST_STATUS_DISPLAY
     if ref and (ref.type == models.BOOLEAN or (test is not None and test.is_boolean())):
         expected = ref.value_display(test)
         failing = _("No") if int(ref.value) == 1 else _("Yes")

@@ -152,10 +152,6 @@ class TestStringsAreTranslated(Fixtures, TestCase):
     The fake translation adds ``<<``/``>>``, which also shows the translated text is escaped.
     """
 
-    # The TEST_STATUS_DISPLAY(_SHORT) wording goes through gettext too, so its defaults translate
-    STATUS_MSGIDS = {"Fail", "Not Done", "Done", "OK", "Tolerance", "Action", "No Tol Set"}
-    STATUS_SHORT_MSGIDS = {"Fail", "Not Done", "Done", "OK", "TOL", "ACT", "NO TOL"}
-
     def msgids(self, gettext):
         return {c.args[0] for c in gettext.call_args_list}
 
@@ -174,8 +170,8 @@ class TestStringsAreTranslated(Fixtures, TestCase):
             "All other choices are failing",
             "Choice",
             "(%(act)s L, %(tol)s L, %(tol)s H, %(act)s H) = %(limits)s",
-        } | self.STATUS_MSGIDS | self.STATUS_SHORT_MSGIDS
-        assert "&lt;&lt;(&lt;&lt;ACT&gt;&gt; L, &lt;&lt;TOL&gt;&gt; L" in result
+        }
+        assert "&lt;&lt;(ACT L, TOL L, TOL H, ACT H) = (-2.000" in result
 
     def test_tolerance_for_reference_messages(self, gettext):
         qa_tags.tolerance_for_reference(None, self.ref_yes)
@@ -191,5 +187,5 @@ class TestStringsAreTranslated(Fixtures, TestCase):
             "%(status)s: Between %(low)s & %(high)s",
             "%(status)s Between %(low)s & %(high)s",
             "%(status)s: < %(low)s or > %(high)s",
-        } | self.STATUS_MSGIDS
-        assert "&lt;&lt;&lt;&lt;Action&gt;&gt;: &lt; -1 or &gt; 3&gt;&gt;" in result
+        }
+        assert "&lt;&lt;Action: &lt; -1 or &gt; 3&gt;&gt;" in result
