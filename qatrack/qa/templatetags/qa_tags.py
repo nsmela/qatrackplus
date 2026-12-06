@@ -98,6 +98,10 @@ def reference_tolerance_span(test, ref, tol):
         }
         return format_html('<span> <abbr title="{} ">{}</abbr></span>', title, ref.value_display() if ref else "")
 
+    # Any other tolerance type, i.e. a Boolean tolerance on a test that isn't Boolean: it has no limits to show
+    # (and the tag used to render "None"), so show the reference as when no tolerance is set, naming the tolerance.
+    return format_html('<span title="{}">{}</span>', str(tol), ref.value_display() if ref else "")
+
 
 @register.filter
 def reference_display(ref, test=None):
@@ -136,6 +140,10 @@ def tolerance_for_reference(tol, ref, test=None):
             _interpolate(_("%(status)s: %(choices)s"), status=tsd['tolerance'], choices=", ".join(tol.tol_choices())),
             _("All others fail"),
         )
+
+    if tol.type not in (models.ABSOLUTE, models.PERCENT):
+        # A Boolean tolerance on a test that isn't Boolean has no limits: don't print "Between - & -"
+        return format_html("<span><em>{}</em></span>", _("N/A"))
 
     tols = {k: "-" if v is None else "%.4g" % v for k, v in tol.tolerances_for_value(ref.value).items()}
     return format_html(

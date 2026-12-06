@@ -60,6 +60,21 @@ class TestPerformPageUniqueIds(TestCase):
         assert 'name="%s-string_value"' % self.upload_prefix() in value_cell
         assert 'name="%s-json_value"' % self.upload_prefix() in value_cell
 
+    def test_hidden_inputs_are_inside_a_cell(self):
+        """Inputs directly inside a <tr> aren't valid HTML: each row's hidden inputs go in its first cell"""
+        html = self.client.get(self.url).content.decode()
+        rows = re.findall(r'<tr id="[^"]*-row" class="[^"]*qa-valuerow.*?</tr>', html, flags=re.S)
+        assert len(rows) == 2
+        for row in rows:
+            before_first_cell = row.split('<td', 1)[0]
+            assert '<input' not in before_first_cell
+        for prefix, slug in (('form-0', 'simple'), ('form-1', 'upload')):
+            category_cell = html.split('id="%s-category"' % slug, 1)[1].split('</td>', 1)[0]
+            assert 'name="%s-user_attached"' % prefix in category_cell
+        # a non-upload test's json_value is a row-level hidden input too
+        simple_category = html.split('id="simple-category"', 1)[1].split('</td>', 1)[0]
+        assert 'name="form-0-json_value"' in simple_category
+
     def test_submit_saves_upload_values(self):
         result = {'foo': 1.5}
         data = {

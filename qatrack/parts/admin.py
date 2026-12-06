@@ -122,26 +122,6 @@ class ContactInline(admin.TabularInline):
     model = p_models.Contact
     form = ContactInlineForm
 
-    def _get_queryset(self, request):
-
-        qs = p_models.Storage.objects.get_queryset_for_room(
-            room=self.parent_instance
-        ).prefetch_related('partstoragecollection_set__part',
-                           'partstoragecollection_set').select_related('room', 'room__site')
-
-        return qs
-
-    def _formfield_for_foreignkey(self, db_field, request, **kwargs):
-        if 'queryset' in kwargs:
-            kwargs['queryset'] = kwargs['queryset'].select_related('room', 'room__site')
-        else:
-            db = kwargs.pop('using', None)
-            rel = db_field.remote_field
-            kwargs['queryset'] = rel.model._default_manager.using(db).complex_filter(
-                rel.limit_choices_to
-            ).select_related('room', 'room__site')
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
-
 
 class SupplierAdmin(BaseQATrackAdmin):
 

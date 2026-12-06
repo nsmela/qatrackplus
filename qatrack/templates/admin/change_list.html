@@ -32,7 +32,7 @@
 <div class="breadcrumbs">
   <a href="{% url 'admin:index' %}">{% trans 'Home' %}</a> &rsaquo;
   <a href="{% url 'admin:app_list' app_label=cl.opts.app_label %}">
-    {% if cl.opts.app_config.verbose_name == 'Sites' %}
+    {% if cl.opts.app_label == 'sites' %}
       {% trans "Websites" %}
     {% elif cl.opts.app_config.verbose_name.lower == 'qc' %}
       {% trans "QC" %}
@@ -41,7 +41,7 @@
     {% endif %}
   </a>
   &rsaquo;
-  {% if cl.opts.app_config.verbose_name == 'Sites' and cl.opts.verbose_name_plural == 'sites' %}
+  {% if cl.opts.app_label == 'sites' and cl.opts.model_name == 'site' %}
     {% trans "Websites" %}
   {% else %}
     {{ cl.opts.verbose_name_plural|capfirst }}

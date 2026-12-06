@@ -107,6 +107,25 @@ class TestRefTolSpan(TestCase):
         self.assertIn("(-2.00%", result)
 
 
+class TestBooleanToleranceOnOtherTest(TestCase):
+    """A Boolean tolerance set on a test that isn't Boolean (it has no limits to show)"""
+
+    def setUp(self):
+        self.test = models.Test(type=models.SIMPLE)
+        self.ref = models.Reference(value=1, type=models.NUMERICAL)
+        self.tol = models.Tolerance(type=models.BOOLEAN, bool_warning_only=False)
+        self.tol.name = models.get_tolerance_name(self.tol)
+
+    def test_span_shows_reference_not_none(self):
+        result = qa_tags.reference_tolerance_span(self.test, self.ref, self.tol)
+        self.assertIsNotNone(result)
+        self.assertEqual(result, '<span title="Boolean(Action on fail)">1</span>')
+
+    def test_tolerance_for_reference_is_not_applicable(self):
+        result = qa_tags.tolerance_for_reference(self.tol, self.ref, self.test)
+        self.assertEqual(result, "<span><em>N/A</em></span>")
+
+
 class TestToleranceForReference(TestCase):
 
     def test_no_ref(self):

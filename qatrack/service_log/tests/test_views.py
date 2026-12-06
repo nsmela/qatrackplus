@@ -211,6 +211,24 @@ class TestCreateServiceEvent(TestCase):
 
         self.sto = sl_utils.create_storage(quantity=2)
 
+    def test_submit_cover_text_is_one_msgid(self):
+        """The submit cover's ellipsis is part of the translatable string, not glued on after it"""
+        response = self.client.get(self.url)
+        self.assertContains(response, 'Submitting Service Log…')
+        self.assertNotContains(response, 'Submitting Service Log...')
+
+    def test_submit_cover_text_is_translated(self):
+        """The new msgid kept its translations (fr, fr-ca and es catalogues)"""
+        expected = {
+            'fr': "Soumission du journal de l'événement de service…",
+            'fr-ca': "Soumission du journal de l'événement de service…",
+            'es': 'Envío del registro de servicio…',
+        }
+        for lang, text in expected.items():
+            response = self.client.get(self.url, HTTP_ACCEPT_LANGUAGE=lang)
+            self.assertContains(response, text, msg_prefix=lang)
+            self.assertNotContains(response, 'Submitting Service Log', msg_prefix=lang)
+
     def test_initial_options(self):
 
         response = self.client.get(self.url)

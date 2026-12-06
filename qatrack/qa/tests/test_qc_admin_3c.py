@@ -403,6 +403,14 @@ class TestCopyPage(TestCase):
         # the title row is the only heading: Django's own <h1>{{ title }}</h1> isn't drawn
         self.assertNotIn('<h1>Copy References', html)
 
+    def test_body_class_matches_the_other_qc_pages(self):
+        """Django 4.2's app-/model- body classes, as on Set Multiple, not the old qa-unittestinfo one"""
+        html = self.client.get(self.url).content.decode()
+        body = html[html.index('<body') : html.index('>', html.index('<body'))]
+        for cls in ('app-qa', 'model-unittestinfo', 'change-form', 'qcr-copy-page'):
+            self.assertIn(cls, body)
+        self.assertNotIn('qa-unittestinfo', body)
+
     def test_preview_lists_the_changes(self):
         resp = self.client.post(self.url, dict(self.data, stage='1'))
         self.assertEqual(resp.status_code, 200)

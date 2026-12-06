@@ -1,8 +1,8 @@
 """Round 2, N7: full-width rows in the builder span only the columns that are shown.
 
 The builder's tests table (and each sublist's read-only table) has a Type Value
-column for the base list and Reference / Tolerance columns for machine mode;
-CSS hides whichever set doesn't apply (`body.tl-mode-machine`). Hidden cells
+column for the base list and one Reference & Tolerance column for machine mode;
+CSS hides whichever doesn't apply (`body.tl-mode-machine`). Hidden cells
 aren't part of the table grid, so a colspan that counted them made phantom
 columns past the last header.
 
@@ -25,7 +25,7 @@ from qatrack.qa.tests import utils as qa_utils
 ASSETS = 'admin/qa/testlist/testlist_assets.html'
 
 # Which header cells the builder CSS hides in each mode (see the
-# "Reference / Tolerance columns replace Type Value" rules, checked below).
+# "The Reference & Tolerance column replaces Type Value" rules, checked below).
 HIDDEN_IN = {
     'base': {'tl-col-reftol'},
     'machine': {'tl-col-type-value', 'tl-col-actions'},  # R11: the builder table's actions column
