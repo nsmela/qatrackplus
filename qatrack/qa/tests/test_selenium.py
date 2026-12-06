@@ -1441,7 +1441,7 @@ class TestTestPackImportShowsTextNotMarkup(BaseQATests):
     IN_A_LIST = [PLAIN + ' & co']
     # U+2028 inside the tag: DataTables strips tags with /<.*?>/, and "." does
     # not match it, while the HTML parser still builds the tag
-    LINE_SEPARATOR = '<img src="x" title=" " onerror="%s"> & co' % ONERROR
+    LINE_SEPARATOR = '<img src="x" title="\u2028" onerror="%s"> & co' % ONERROR
 
     def build_pack(self):
         def entry(key, **fields):
