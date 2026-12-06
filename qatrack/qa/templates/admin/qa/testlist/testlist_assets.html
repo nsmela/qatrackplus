@@ -1309,8 +1309,9 @@ a.tl-btn-sublist:hover {
 @container tlb-table (max-width: 560px) {
   .tlb-table thead th { padding: 7px 4px; }
   .tlb-table tbody td { padding: 8px 4px; }
+  /* the lock cell is scoped as its base rule is, or that rule's 36px wins */
   .tl-th-drag, .tl-th-lock,
-  .tl-cell-drag, .tl-cell-lock { width: 24px; }
+  .tl-cell-drag, .tlb-table tbody td.tl-cell-lock { width: 24px; }
   .tl-th-test { min-width: 88px; }
   .tl-cell-test { min-width: 80px; }
   .tl-cat-pill,
@@ -1350,6 +1351,8 @@ a.tl-btn-sublist:hover {
 @container tlb-table (max-width: 420px) {
   .tlb-table thead th { padding: 7px 3px; }
   .tlb-table tbody td { padding: 8px 3px; }
+  /* the lock column's 4px (900px step above) is scoped, so it is narrowed here too */
+  .tlb-table thead th.tl-th-lock, .tlb-table tbody td.tl-cell-lock { padding-left: 3px; }
   .tl-th-test { min-width: 76px; }
   .tl-cell-test { min-width: 70px; }
   .tl-cat-pill,

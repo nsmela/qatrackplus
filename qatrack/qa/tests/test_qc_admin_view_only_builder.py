@@ -241,3 +241,82 @@ class TestBuilderCellSpecificity(SimpleTestCase):
         rules = self._rules(self._style(), 'tl-empty-sublist-msg')
         colours = [m for _, body in rules for m in re.findall(r'(?<![\w-])color:\s*(#[0-9a-fA-F]{6})', body)]
         assert colours == ['#5f6773']
+
+
+class TestBuilderNarrowStepOverrides(SimpleTestCase):
+    """The narrow-card steps (@container rules) change some of these cells' widths and
+    paddings. Each override comes later than the cell's own base rule, so it only
+    applies if it is at least as specific as that rule (and !important where the
+    base declaration is)."""
+
+    CLASSES = ('tl-empty-sublist-msg', 'tl-cell-lock', 'tl-th-lock')
+
+    _style = TestBuilderCellSpecificity._style
+    _specificity = staticmethod(TestBuilderCellSpecificity._specificity)
+
+    @staticmethod
+    def _rules_in_context(style):
+        """(selector item, declarations, inside an at-rule) for every rule in `style`."""
+        rules, blocks = [], []  # blocks: an open '@' block or style rule, innermost last
+        for match in re.finditer(r'([^{}]*)\{|\}', style):
+            if match.group(0) == '}':
+                if blocks:
+                    blocks.pop()
+                continue
+            prelude = match.group(1).strip()
+            if prelude.startswith('@'):
+                blocks.append('@')
+                continue
+            body = style[match.end() : style.index('}', match.end())]
+            for selector in prelude.split(','):
+                rules.append((selector.strip(), body, '@' in blocks))
+            blocks.append('rule')
+        return rules
+
+    @staticmethod
+    def _declarations(body):
+        return [(p.strip(), v.strip()) for p, v in re.findall(r'([\w-]+)\s*:\s*([^;]+)', body)]
+
+    @staticmethod
+    def _same_property(a, b):
+        return a == b or a.startswith(b + '-') or b.startswith(a + '-')
+
+    def _losing_overrides(self, style, cls):
+        ends_on = re.compile(r'\.%s(?![\w-])\s*$' % re.escape(cls))
+        rules = [r for r in self._rules_in_context(style) if ends_on.search(r[0])]
+        base = [(sel, self._declarations(body)) for sel, body, nested in rules if not nested]
+        losing = []
+        for sel, body, nested in rules:
+            if not nested:
+                continue
+            for prop, value in self._declarations(body):
+                for base_sel, base_decls in base:
+                    for base_prop, base_value in base_decls:
+                        if not self._same_property(prop, base_prop):
+                            continue
+                        if '!important' in base_value and '!important' not in value:
+                            losing.append('%s { %s } vs %s' % (sel, prop, base_sel))
+                        elif self._specificity(sel) < self._specificity(base_sel):
+                            losing.append('%s { %s } vs %s' % (sel, prop, base_sel))
+        return losing
+
+    def test_parser_tells_nested_rules_apart(self):
+        style = '.a td.x { width: 36px; } @container t (max-width: 5px) { .x { width: 2px; } } .y { color: red; }'
+        assert self._rules_in_context(style) == [
+            ('.a td.x', ' width: 36px; ', False),
+            ('.x', ' width: 2px; ', True),
+            ('.y', ' color: red; ', False),
+        ]
+
+    def test_guard_catches_an_override_that_loses(self):
+        style = (
+            '.tlb-table tbody td.tl-cell-lock { width: 36px; padding-right: 0 !important; }'
+            '@container tlb-table (max-width: 560px) { .tl-cell-drag, .tl-cell-lock { width: 24px; } }'
+            '@container tlb-table (max-width: 420px) { .tlb-table tbody td.tl-cell-lock { padding: 3px; } }'
+        )
+        assert len(self._losing_overrides(style, 'tl-cell-lock')) == 2
+
+    def test_narrow_step_overrides_apply(self):
+        style = self._style()
+        for cls in self.CLASSES:
+            assert self._losing_overrides(style, cls) == [], cls
