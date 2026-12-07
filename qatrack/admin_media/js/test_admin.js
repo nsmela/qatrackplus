@@ -58,7 +58,7 @@ $(document).ready(function() {
     if (element.length > 0){
 
         var calcProcedure = element.hide();
-        calcProcedure.after('<div style="width: 50%; " id="calc-procedure-editor" class="colM aligned vLargeTextField"></div>');
+        calcProcedure.after('<div style="width: 100%;" id="calc-procedure-editor" class="colM aligned vLargeTextField"></div>');
 
         var calcProcedureEditor = ace.edit("calc-procedure-editor");
         var session = calcProcedureEditor.getSession();

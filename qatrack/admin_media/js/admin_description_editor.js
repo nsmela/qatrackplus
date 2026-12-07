@@ -6,7 +6,7 @@
         if (element.length > 0){
             var description = element.hide();
             description.after(
-                '<div style="width: 50%;" id="description-editor" class="colM aligned vLargeTextField"></div>'
+                '<div style="width: 100%;" id="description-editor" class="colM aligned vLargeTextField"></div>'
             );
 
             description.parents(".form-row").after('<div class="form-row"><div><label>Description Preview:</label><pre id="description-preview"></pre></div></div>');
@@ -38,7 +38,7 @@
             if (js_element.length == 1) {
                 var javascript = js_element.hide();
                 javascript.after(
-                    '<div style="width: 50%;" id="javascript-editor" class="colL aligned vLargeTextField"></div>'
+                    '<div style="width: 100%;" id="javascript-editor" class="colL aligned vLargeTextField"></div>'
                 );
                 var javascriptEditor = ace.edit("javascript-editor");
                 var javascriptSession = javascriptEditor.getSession();

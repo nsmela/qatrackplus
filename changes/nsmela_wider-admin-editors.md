@@ -1,0 +1,1 @@
+* **Admin**: The Calculation Procedure, Description and JavaScript editors on the Test, Test List and Test List Cycle admin pages now use the full width of the form instead of half of it, so longer lines are easier to read ([#712](https://github.com/qatrackplus/qatrackplus/issues/712)).
