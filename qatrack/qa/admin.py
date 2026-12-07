@@ -16,7 +16,6 @@ from django.contrib.admin.options import IS_POPUP_VAR
 from django.contrib.admin.templatetags.admin_urls import add_preserved_filters
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import NON_FIELD_ERRORS
-from django.core.validators import MaxValueValidator
 from django.db import connection, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import (
@@ -1638,7 +1637,7 @@ class TestListMembershipInline(QCInlineModeMixin, DynamicRawIDMixin, admin.Tabul
             widget = DynamicRawIDWidget(rel, self.admin_site)
             widget.label_for_value = self.label_for_value
             kwargs['widget'] = widget
-            return db_field.formfield(form_class=IdModelChoiceField, **kwargs)
+            return db_field.formfield(**kwargs)
         elif db_field.name in self.dynamic_raw_id_fields:
             rel = db_field.remote_field if VERSION[0] >= 2 else db_field.rel
             kwargs['widget'] = DynamicRawIDWidget(rel, self.admin_site)
@@ -1695,7 +1694,7 @@ class SublistInline(DynamicRawIDMixin, admin.TabularInline):
             widget = DynamicRawIDWidget(rel, self.admin_site)
             widget.label_for_value = self.label_for_value
             kwargs['widget'] = widget
-            return db_field.formfield(form_class=IdModelChoiceField, **kwargs)
+            return db_field.formfield(**kwargs)
 
         elif db_field.name in self.dynamic_raw_id_fields:
             rel = db_field.remote_field if VERSION[0] >= 2 else db_field.rel
@@ -1999,40 +1998,6 @@ def _id_param(value, model):
     """
     low, high = connection.ops.integer_field_range(model._meta.pk.get_internal_type())
     return _int_param(value, maximum=MAX_DB_INT if high is None else min(high, MAX_DB_INT))
-
-
-class IdModelChoiceField(forms.ModelChoiceField):
-    """A ModelChoiceField that reports an id the database can't hold as an invalid choice.
-
-    Django's own to_python only catches ValueError and TypeError, so an id beyond
-    the column's range (see _id_param) reached the query and failed there: a server
-    error instead of the row's usual "Select a valid choice" message.
-    """
-
-    def to_python(self, value):
-        model = self.queryset.model
-        if (
-            self.to_field_name in (None, model._meta.pk.name)
-            and isinstance(value, (str, int))
-            and value not in self.empty_values
-            and _id_param(value, model) is None
-        ):
-            raise forms.ValidationError(
-                self.error_messages["invalid_choice"], code="invalid_choice", params={"value": value},
-            )
-        return super().to_python(value)
-
-
-class IdForeignKeysMixin:
-    """For a ModelAdmin or inline: every foreign key field rejects ids the database can't hold.
-
-    See IdModelChoiceField. For pages whose foreign keys arrive as posted ids
-    (hidden inputs filled in by a picker) rather than a select of known choices.
-    """
-
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        kwargs.setdefault("form_class", IdModelChoiceField)
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 def testlist_add_sublist_card(request):
@@ -3647,10 +3612,6 @@ class UnitTestCollectionForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
 
         self.fields['unit'].choices = unit_site_unit_type_choices(include_empty=True)
-        if 'object_id' in self.fields:
-            # SQLite sets no upper limit of its own, and a larger number makes the
-            # unique check's query fail instead of reporting the field
-            self.fields['object_id'].validators.append(MaxValueValidator(MAX_DB_INT))
 
         freq = self.fields['frequency']
         freq.queryset = freq.queryset.order_by("name")
@@ -3919,7 +3880,7 @@ class UnitTestCollectionAdminForm(UnitTestCollectionForm):
             )
 
 
-class UnitTestCollectionAdmin(IdForeignKeysMixin, QCAdminDesignMixin, BaseQATrackAdmin):
+class UnitTestCollectionAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     # readonly_fields = ("unit","frequency",)
     filter_horizontal = ("visible_to",)
     list_display = ['name', site_name, unit_name, freq_name, assigned_to_name, 'get_content_type', "active"]
@@ -4082,7 +4043,7 @@ class TestListCycleMembershipForm(DiscardRemovedNewRowMixin, forms.ModelForm):
             self.fields["order"].widget = forms.HiddenInput(attrs={"class": "qcy-order-input"})
 
 
-class TestListCycleMembershipInline(QCInlineModeMixin, IdForeignKeysMixin, admin.TabularInline):
+class TestListCycleMembershipInline(QCInlineModeMixin, admin.TabularInline):
     """The cycle's days, drawn as the "Test Lists in This Cycle" card
     (admin/qa/testlistcycle/change_form.html) rather than Django's table."""
 

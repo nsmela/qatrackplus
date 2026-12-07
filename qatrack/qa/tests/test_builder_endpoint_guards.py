@@ -334,7 +334,10 @@ class TestModuleLevelLabelsAreLazy(TestCase):
 
 
 class TestTestListFormRejectsBadPostedIds(TestCase):
-    """The change form's whole-list checks skip ids that can't exist; the row's own field reports them."""
+    """The change form's whole-list checks skip ids that can't exist; the row's own field reports them.
+
+    An id too large for the database is a 400 instead (OversizedIdMiddleware), with nothing changed.
+    """
 
     def setUp(self):
         create_user(is_superuser=True, uname='user', pwd='pwd')
@@ -386,16 +389,31 @@ class TestTestListFormRejectsBadPostedIds(TestCase):
         self.sublist.refresh_from_db()
         self.assertEqual((self.membership.test_id, self.sublist.child_id), (self.test.pk, self.child.pk))
 
+    def _assert_bad_request(self, field, value):
+        resp = self.client.post(self.url, self._post_data(name='Renamed', **{field: value}))
+        self.assertEqual(resp.status_code, 400)
+        self.tl.refresh_from_db()
+        self.membership.refresh_from_db()
+        self.sublist.refresh_from_db()
+        self.assertEqual(self.tl.name, 'Posted ids')
+        self.assertEqual((self.membership.test_id, self.sublist.child_id), (self.test.pk, self.child.pk))
+
     def test_bad_test_ids(self):
-        for bad in ('abc', '-1', *HUGE_IDS):
+        for bad in ('abc', '-1'):
             with self.subTest(test=bad):
                 self._assert_rerendered_with_error('testlistmembership_set-0-test', bad)
+        for huge in HUGE_IDS:
+            with self.subTest(test=huge):
+                self._assert_bad_request('testlistmembership_set-0-test', huge)
 
     def test_bad_child_ids(self):
         """Also re-renders the saved sublist row with its posted child, which must not be looked up."""
-        for bad in ('abc', '-1', *HUGE_IDS):
+        for bad in ('abc', '-1'):
             with self.subTest(child=bad):
                 self._assert_rerendered_with_error('children-0-child', bad)
+        for huge in HUGE_IDS:
+            with self.subTest(child=huge):
+                self._assert_bad_request('children-0-child', huge)
 
     def test_save_as_with_oversized_source(self):
         """The Save As source is only used for the message; an id that can't exist is simply no source."""
@@ -426,12 +444,16 @@ class TestCycleAndAssignmentPagesRejectOversizedIds(TestCase):
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(self.client.get(url, {'test_list': huge, 'index': 0}).status_code, 404)
 
-    def test_cycle_change_form_rerenders_a_bad_day(self):
-        """_cycle_rows reads each posted day's list id while re-rendering the form."""
+    def test_cycle_change_form_with_a_bad_day(self):
+        """_cycle_rows reads each posted day's list id while re-rendering the form.
+
+        A malformed id re-renders it with the row's error; one too large for the
+        database is a 400 (OversizedIdMiddleware), with nothing changed.
+        """
         prefix = 'testlistcyclemembership_set'
         membership = self.cycle.testlistcyclemembership_set.get()
-        for huge in HUGE_IDS:
-            with self.subTest(id=huge):
+        for bad in ('abc', *HUGE_IDS):
+            with self.subTest(id=bad):
                 data = {
                     'name': self.cycle.name,
                     'slug': self.cycle.slug,
@@ -445,8 +467,8 @@ class TestCycleAndAssignmentPagesRejectOversizedIds(TestCase):
                     '%s-MAX_NUM_FORMS' % prefix: '1000',
                     '%s-0-id' % prefix: membership.pk,
                     '%s-0-cycle' % prefix: self.cycle.pk,
-                    '%s-0-test_list' % prefix: huge,
-                    '%s-0-order' % prefix: huge,
+                    '%s-0-test_list' % prefix: bad,
+                    '%s-0-order' % prefix: bad,
                     'attachment_set-TOTAL_FORMS': 0,
                     'attachment_set-INITIAL_FORMS': 0,
                     'attachment_set-MIN_NUM_FORMS': 0,
@@ -454,8 +476,13 @@ class TestCycleAndAssignmentPagesRejectOversizedIds(TestCase):
                     '_save': 'Save',
                 }
                 resp = self.client.post(reverse('admin:qa_testlistcycle_change', args=(self.cycle.pk,)), data)
-                self.assertEqual(resp.status_code, 200)
-                self.assertTrue(resp.context['errors'])
+                if bad in HUGE_IDS:
+                    self.assertEqual(resp.status_code, 400)
+                else:
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertTrue(resp.context['errors'])
+                membership.refresh_from_db()
+                self.assertEqual(membership.test_list_id, self.tl.pk)
 
     def test_assignment_picker(self):
         search = reverse('admin:qa_unittestcollection_search')
@@ -468,12 +495,17 @@ class TestCycleAndAssignmentPagesRejectOversizedIds(TestCase):
                 resp = self.client.get(preview, {'content_type': self.tl_ct.pk, 'object_id': huge})
                 self.assertEqual(resp.status_code, 200)
 
-    def test_assignment_form_rerenders_with_oversized_ids(self):
-        """render_change_form looks up the posted type and list for the picker's preview."""
+    def test_assignment_form_with_bad_ids(self):
+        """render_change_form looks up the posted type and list for the picker's preview.
+
+        A malformed id re-renders the form with the field's error; one too large for
+        the database is a 400 (OversizedIdMiddleware), and nothing is created.
+        """
         unit = qa_utils.create_unit()
         freq = qa_utils.create_frequency()
-        for field in ('content_type', 'object_id'):
-            with self.subTest(field=field):
+        for field, bad in (('content_type', 'abc'), ('object_id', 'abc'), ('content_type', HUGE_IDS[1]),
+                           ('object_id', HUGE_IDS[1])):
+            with self.subTest(field=field, value=bad):
                 data = {
                     'content_type': self.tl_ct.pk,
                     'object_id': self.tl.pk,
@@ -483,7 +515,11 @@ class TestCycleAndAssignmentPagesRejectOversizedIds(TestCase):
                     'active': 'on',
                     '_save': 'Save',
                 }
-                data[field] = HUGE_IDS[1]
+                data[field] = bad
                 resp = self.client.post(reverse('admin:qa_unittestcollection_add'), data)
-                self.assertEqual(resp.status_code, 200)
-                self.assertTrue(resp.context['errors'])
+                if bad in HUGE_IDS:
+                    self.assertEqual(resp.status_code, 400)
+                else:
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertTrue(resp.context['errors'])
+                self.assertFalse(qa_models.UnitTestCollection.objects.exists())
