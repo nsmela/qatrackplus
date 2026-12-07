@@ -452,11 +452,18 @@ class UnitTestInfoForm(forms.ModelForm):
         # Get the user from the form's initial data (set by FormWithRequest)
         user = self.initial.get('modified_by')
 
-        if not self._reference_value_changed():
+        submitted = reference_value is not None and reference_value != ''
+        current = instance.reference if instance.reference_id else None
+        # an older Yes/No stored with the numerical type: a Yes/No submitted for it
+        # (even unchanged, as the builder's dialog posts it) replaces it with a
+        # Boolean-typed one, so reports that don't know the test read Yes/No too
+        repair_type = submitted and legacy_boolean_reference(instance.test, current)
+
+        if not self._reference_value_changed() and not repair_type:
             # Left blank (or, in the builder's dialog, unchanged): keep the
             # current Reference rather than clearing it or saving a copy.
             pass
-        elif reference_value is not None and reference_value != '':  # Non-empty reference value
+        elif submitted:
             if instance.test.type == models.BOOLEAN:
                 value = bool(int(reference_value))
             elif instance.test.type == models.MULTIPLE_CHOICE:
@@ -483,8 +490,15 @@ class UnitTestInfoForm(forms.ModelForm):
                 created_by=user,
                 modified_by=user,
             )
-            ref.save()
-            instance.reference = ref
+            if current is not None and not repair_type and not reference_value_changed(current, ref, instance.test):
+                # The same value typed again (e.g. "100.0" for 100): keep the
+                # current Reference rather than saving a copy of it. The history
+                # helper uses the same comparison, so apart from the Boolean type
+                # repair above the Reference only changes when the history says so.
+                pass
+            else:
+                ref.save()
+                instance.reference = ref
         else:
             # A value the form showed was emptied on purpose (only possible in the
             # builder's dialog, which starts with the current value filled in).
@@ -516,30 +530,74 @@ def reference_value_changed(old_reference, new_reference, test=None):
     return old_reference.type != new_reference.type
 
 
-def record_unit_test_info_change(uti, old_reference, old_tolerance, comment, user, changed_fields):
+def legacy_boolean_reference(test, reference):
+    """True for a Yes/No reference on a Boolean test stored with the numerical type.
+
+    Older versions of the Unit Test Info admin saved them that way. Pages that
+    know the test read them as Yes/No anyway, but reports that call
+    ``value_display()`` without it show 1/0, so saving or copying the same Yes/No
+    replaces such a reference with a Boolean-typed one. Its value is unchanged, so
+    that alone is not a change for the history (see ``reference_value_changed``).
+    """
+    return reference is not None and test.is_boolean() and reference.type != models.BOOLEAN
+
+
+def record_unit_test_info_change(
+    uti, old_reference, old_tolerance, comment, user, changed_fields, only_if_changed=False,
+):
     """Add a history entry (UnitTestInfoChange) for a reference/tolerance change.
 
-    Shared by the UnitTestInfo admin page and the test list builder's Reference
-    and Tolerance dialog, so both keep the same history. ``changed_fields`` is the
-    form's ``changed_data``; nothing is recorded unless the comment, reference or
-    tolerance was touched. ``reference_changed`` is only set when the reference
-    value actually differs (see ``reference_value_changed``); tolerances are
-    picked from shared records, so comparing them directly is already accurate.
-    Returns the new entry, or None.
+    Shared by every page that changes a reference or tolerance (the UnitTestInfo
+    admin page, the test list builder's Reference and Tolerance dialog, the Set
+    References & Tolerances action and Copy References & Tolerances), so they all
+    keep the same history. ``changed_fields`` is the form's ``changed_data``;
+    nothing is recorded unless the comment, reference or tolerance was touched.
+    ``reference_changed`` is only set when the reference value actually differs
+    (see ``reference_value_changed``); tolerances are picked from shared records,
+    so comparing them directly is already accurate.
+
+    An entry is only written for a real change of value, or, on the single-test
+    pages, for a comment on its own (a note about a value that stays as it is).
+    The pages that change many tests at once pass ``only_if_changed=True``, so
+    their shared comment doesn't count: a test whose reference and tolerance were
+    already the new ones gets no entry. Returns the new entry, or None.
     """
     if not uti or not uti.pk:
         return None
     if not any(k in changed_fields for k in ('comment', 'reference_value', 'tolerance')):
         return None
+    reference_changed = reference_value_changed(old_reference, uti.reference, uti.test)
+    tolerance_changed = old_tolerance != uti.tolerance
+    if not (reference_changed or tolerance_changed or (comment and not only_if_changed)):
+        return None
     return models.UnitTestInfoChange.objects.create(
         unit_test_info=uti,
         comment=comment,
         reference=old_reference,
-        reference_changed=reference_value_changed(old_reference, uti.reference, uti.test),
+        reference_changed=reference_changed,
         tolerance=old_tolerance,
-        tolerance_changed=old_tolerance != uti.tolerance,
+        tolerance_changed=tolerance_changed,
         changed_by=user,
     )
+
+
+def bulk_change_message(changed, matching):
+    """What the Set References & Tolerances action says once it has saved: how
+    many tests changed, and how many already had the values and were left alone."""
+    if not changed:
+        return _("Nothing was changed: every selected test already had these values.")
+    parts = [ngettext(
+        "Set the reference and tolerance for %(count)d test.",
+        "Set the reference and tolerance for %(count)d tests.",
+        changed,
+    ) % {"count": changed}]
+    if matching:
+        parts.append(ngettext(
+            "%(count)d test already had these values and was left as it was.",
+            "%(count)d tests already had these values and were left as they were.",
+            matching,
+        ) % {"count": matching})
+    return " ".join(parts)
 
 
 @admin.display(ordering="test__name")
@@ -962,9 +1020,10 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
 
         Every selected test is validated with UnitTestInfoForm (the single-test
         page's rules) before anything is saved; then all of them are saved in one
-        transaction, each with a history entry. If any test fails, nothing is saved
-        and the page shows why. The tests must all be of one kind (numerical,
-        Boolean or string), so one tolerance can suit them all.
+        transaction, and each test whose reference or tolerance really changed gets
+        a history entry (one already on the new values gets none). If any test
+        fails, nothing is saved and the page shows why. The tests must all be of
+        one kind (numerical, Boolean or string), so one tolerance can suit them all.
         """
         def selected():
             return list(
@@ -1011,19 +1070,20 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
                         errors = [str(e) for field_errors in uti_form.errors.values() for e in field_errors]
                         test_errors.append({"uti": uti, "errors": errors})
                 if not test_errors:
+                    changed = 0
                     with transaction.atomic():
                         for uti, uti_form in uti_forms:
                             saved = uti_form.save()
                             old_reference, old_tolerance = old[uti.pk]
-                            record_unit_test_info_change(
+                            if record_unit_test_info_change(
                                 saved, old_reference, old_tolerance, form.cleaned_data.get("comment"), request.user,
-                                uti_form.changed_data,
-                            )
-                    self.message_user(request, ngettext(
-                        "Set the reference and tolerance for %(count)d test.",
-                        "Set the reference and tolerance for %(count)d tests.",
-                        len(utis),
-                    ) % {"count": len(utis)}, level=messages.SUCCESS)
+                                uti_form.changed_data, only_if_changed=True,
+                            ):
+                                changed += 1
+                    self.message_user(
+                        request, bulk_change_message(changed, len(utis) - changed),
+                        level=messages.SUCCESS if changed else messages.INFO,
+                    )
                     return None
                 # validating put the refused values on each instance: show what is really saved
                 utis = selected()

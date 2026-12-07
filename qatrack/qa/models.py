@@ -2133,22 +2133,6 @@ class UnitTestCollection(SchedulingMixin, models.Model):
         return self.tests_object.get_list(day)
 
 
-
-    def copy_references(self, dest_unit):
-
-        all_tests = self.tests_object.all_tests()
-        source_unit_test_infos = UnitTestInfo.objects.filter(
-            test__in=all_tests, unit=self.unit
-        ).select_related("reference", "tolerance")
-
-        for source_uti in source_unit_test_infos:
-            UnitTestInfo.objects.filter(
-                test=source_uti.test, unit=dest_unit
-            ).update(
-                reference=source_uti.reference, tolerance=source_uti.tolerance
-            )
-
-
 class TestInstanceManager(models.Manager):
 
     def in_progress(self):
