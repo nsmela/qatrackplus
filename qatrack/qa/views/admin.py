@@ -88,7 +88,8 @@ class ExportTestPackForm(forms.Form):
         return models.Test.objects.none()
 
     def clean(self):
-        if not any(self.data[t].strip() for t in ['tests', 'testlists', 'testlistcycles']):
+        # .get: a post without one of the hidden inputs is "nothing chosen", not a server error
+        if not any(self.data.get(t, "").strip() for t in ['tests', 'testlists', 'testlistcycles']):
             raise ValidationError(_("You must select at least one Test, TestList, or TestListCycle for Export"))
         return super().clean()
 
