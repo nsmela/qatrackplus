@@ -211,6 +211,20 @@ class TestCreateServiceEvent(TestCase):
 
         self.sto = sl_utils.create_storage(quantity=2)
 
+    def test_rtsqa_choices_show_frequency(self):
+        """tl_1 is assigned to u_1 twice, at different frequencies. The return to
+        service choices must say which frequency each one is, or the user cannot
+        tell them apart (Issue #900)."""
+
+        response = self.client.get(self.url, data={'u': self.u_1.pk})
+        field = response.context_data['rtsqa_formset'].empty_form.fields['unit_test_collection']
+        labels = dict((v.value, label) for v, label in field.choices if v)
+
+        utc_1 = self.tli_1_1.unit_test_collection
+        utc_2 = self.tli_1_2.unit_test_collection
+        assert labels[utc_1.pk] == '(%s) %s' % (utc_1.frequency.name, utc_1.name)
+        assert labels[utc_2.pk] == '(%s) %s' % (utc_2.frequency.name, utc_2.name)
+
     def test_initial_options(self):
 
         response = self.client.get(self.url)
@@ -1041,6 +1055,47 @@ class TestServiceEventTemplateSearcher(TestCase):
         data = resp.json()
         template_res = next(t for t in data if t['id'] == template.id)
         assert set(template_res['return_to_service_utcs']) == {utc_tlc.id, utc_tl.id}
+
+    def test_rts_test_list_assigned_at_two_frequencies(self):
+        """A template test list assigned to the unit at two frequencies returns both
+        assignments, so the user can record whichever one they performed (Issue #900)."""
+
+        tl = qa_utils.create_test_list(name="6 MV Profiles")
+        u1 = qa_utils.create_unit(name="Linac")
+        utc_pm = qa_utils.create_unit_test_collection(unit=u1, test_collection=tl)
+        utc_adhoc = qa_utils.create_unit_test_collection(unit=u1, test_collection=tl, null_frequency=True)
+
+        template = self.create_template("Beam Repair")
+        template.return_to_service_test_lists.add(tl)
+
+        resp = self.client.get(self.url, data={'unit': u1.pk})
+        template_res = next(t for t in resp.json() if t['id'] == template.id)
+        assert sorted(template_res['return_to_service_utcs']) == sorted([utc_pm.id, utc_adhoc.id])
+        # only one of them will be performed, so the form must not lock those rows
+        assert sorted(template_res['return_to_service_unlocked']) == sorted([utc_pm.id, utc_adhoc.id])
+        assert template_res['return_to_service_skipped'] == []
+
+    def test_rts_not_assigned_to_unit_are_reported(self):
+        """Template test lists and cycles with no active assignment on the unit are named
+        in return_to_service_skipped rather than being dropped silently (Issue #900)."""
+
+        tl_assigned = qa_utils.create_test_list(name="Assigned")
+        tl_missing = qa_utils.create_test_list(name="Not Assigned")
+        tl_inactive = qa_utils.create_test_list(name="Inactive")
+        tlc_missing = qa_utils.create_cycle([tl_assigned], name="Cycle Not Assigned")
+        u1 = qa_utils.create_unit()
+        utc = qa_utils.create_unit_test_collection(unit=u1, test_collection=tl_assigned)
+        qa_utils.create_unit_test_collection(unit=u1, test_collection=tl_inactive, active=False)
+
+        template = self.create_template("Mixed")
+        template.return_to_service_test_lists.add(tl_assigned, tl_missing, tl_inactive)
+        template.return_to_service_cycles.add(tlc_missing)
+
+        resp = self.client.get(self.url, data={'unit': u1.pk})
+        template_res = next(t for t in resp.json() if t['id'] == template.id)
+        assert template_res['return_to_service_utcs'] == [utc.id]
+        assert template_res['return_to_service_unlocked'] == []
+        assert template_res['return_to_service_skipped'] == ["Cycle Not Assigned", "Inactive", "Not Assigned"]
 
 
 class TestGetTimeDisplayPluralisation(TestCase):

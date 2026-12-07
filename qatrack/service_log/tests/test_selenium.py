@@ -113,6 +113,62 @@ class TestServiceEventForm(BaseQATests):
         se.refresh_from_db()
         assert se.problem_description == "Updated problem"
 
+    def test_template_rts_test_list_at_two_frequencies(self):
+        """Applying a template adds a return to service row for each frequency its
+        test list is assigned to the unit at, labelled with that frequency, and says
+        which template test lists were left out because the unit doesn't have them
+        (Issue #900)."""
+
+        tl = qa_utils.create_test_list(name="6 MV Profiles")
+        tl_once = qa_utils.create_test_list(name="Output Check")
+        tl_missing = qa_utils.create_test_list(name="Not On This Unit")
+        freq = qa_utils.create_frequency(name="Elekta PM", slug="elekta-pm")
+        utc_pm = qa_utils.create_unit_test_collection(unit=self.unit, test_collection=tl, frequency=freq)
+        utc_once = qa_utils.create_unit_test_collection(unit=self.unit, test_collection=tl_once, frequency=freq)
+        utc_adhoc = qa_utils.create_unit_test_collection(unit=self.unit, test_collection=tl, null_frequency=True)
+
+        template = models.ServiceEventTemplate.objects.create(
+            name="Beam Repair", created_by=self.user, modified_by=self.user,
+        )
+        template.return_to_service_test_lists.add(tl, tl_once, tl_missing)
+
+        self.login()
+        self.open(reverse('sl_new'))
+        # wait for the page script to have run, not just for jQuery to exist
+        self.wait_until(
+            lambda: self.execute_jquery_script(
+                "return $('#id_unit_field_fake').hasClass('select2-hidden-accessible');"
+            ),
+            "the service event form script to initialise the unit field",
+        )
+        self.execute_jquery_script("$('#id_unit_field_fake').val(arguments[0]).change();", str(self.unit.pk))
+        self.wait_until(
+            lambda: self.execute_jquery_script(
+                "return $('#id_service_event_template option[value=' + arguments[0] + ']').length === 1;",
+                template.pk,
+            ),
+            "the template to be offered for the unit",
+        )
+        self.wait_for_ajax()
+        self.execute_jquery_script("$('#id_service_event_template').val(arguments[0]).change();", str(template.pk))
+
+        rows = self.execute_jquery_script(
+            "return $('#rtsqa-tbody select.rtsqa-utc').map(function() {"
+            "  return [[$(this).val(), $(this).find('option:selected').text(), $(this).prop('disabled')]];"
+            "}).get();"
+        )
+        # only one of the two frequencies will be performed, so those rows stay
+        # unlocked for the user to clear the other; a single assignment is locked
+        assert sorted(rows) == sorted([
+            [str(utc_pm.pk), "(Elekta PM) 6 MV Profiles", False],
+            [str(utc_adhoc.pk), "(Ad Hoc) 6 MV Profiles", False],
+            [str(utc_once.pk), "(Elekta PM) Output Check", True],
+        ])
+
+        skipped = self.driver.find_element(By.ID, "rtsqa-template-skipped")
+        assert skipped.is_displayed()
+        assert "Not On This Unit" in skipped.text
+
 
 
 

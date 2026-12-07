@@ -268,7 +268,7 @@ require(['jquery', 'lodash', 'moment', 'autosize', 'select2', 'flatpickr', 'sl_u
                         if (utcs.length > 0) {
 
                             $.each(response.utcs, function(i, v) {
-                                $utcs.append('<option value=' + v.id + '>' + v.name + '</option>');
+                                $utcs.append('<option value=' + v.id + '>(' + v.frequency + ') ' + v.name + '</option>');
                                 $template_utcs.append('<option value=' + v.id + '>' + v.name + '</option>');
                                 $utc_initiated_by.append('<option value=' + v.id + '>(' + v.frequency + ') ' + v.name + '</option>');
                             });
@@ -700,7 +700,8 @@ require(['jquery', 'lodash', 'moment', 'autosize', 'select2', 'flatpickr', 'sl_u
             $template_work_description = $('#template_work_description'),
             $template_return_to_service_utcs = $('#template_return_to_service_utcs'),
             $template_include_for_scheduling= $('#id_include_for_scheduling'),
-            $template = $('#id_service_event_template');
+            $template = $('#id_service_event_template'),
+            $rtsqa_template_skipped = $('#rtsqa-template-skipped');
 
         function disableTemplateFields(disable) {
             $template.prop('disabled', disable);
@@ -884,6 +885,8 @@ require(['jquery', 'lodash', 'moment', 'autosize', 'select2', 'flatpickr', 'sl_u
 
             var rts_utcs = $('.rtsqa-utc');
 
+            $rtsqa_template_skipped.hide();
+
             if (!$(this).val()) {
 
                 $units_fake.prop('disabled', rts_utcs.filter(function() { return $(this).val(); }).length > 0);
@@ -922,8 +925,21 @@ require(['jquery', 'lodash', 'moment', 'autosize', 'select2', 'flatpickr', 'sl_u
 
             $.each(values['return_to_service_utcs'], function(i, v) {
                 var $new_row = addRtsqaRow();
-                $new_row.find('select.rtsqa-utc').val(v).change();
+                var $utc = $new_row.find('select.rtsqa-utc');
+                $utc.val(v).change();
+                // only one of several assignments of the same test list gets
+                // performed, so the user must be able to clear the others
+                if (values['return_to_service_unlocked'].indexOf(v) >= 0) {
+                    $utc.prop('disabled', false);
+                }
             });
+
+            // template QC that isn't assigned to this unit can't be added, so say which
+            var skipped = values['return_to_service_skipped'];
+            if (skipped.length > 0) {
+                $rtsqa_template_skipped.find('.rtsqa-template-skipped-names').text(skipped.join(', '));
+                $rtsqa_template_skipped.show();
+            }
         });
 
         function removeDisabled() {

@@ -38,10 +38,14 @@ All of the fields are optional. Note that a Service Event Template will only
 appear for a unit if the unit matches the template's selected `Service Area`
 (or if the Service Area is left blank). When a template is applied to a unit,
 any configured `Return to Service Test Lists (Cycles)` that are actively assigned
-to that unit will be automatically populated on the Service Event form (any
-selected test lists not assigned to the unit will simply be omitted). This
-allows you to create generic, multi-unit templates that reference unit-specific
-return to service test lists.
+to that unit will be automatically populated on the Service Event form. A test
+list assigned to the unit at more than one frequency gets one row for each
+frequency, labelled with that frequency, so the user can record whichever one
+they performed. Those rows are left unlocked, so the rows for the frequencies
+that were not performed can be cleared before saving. Any selected test lists not assigned to the unit are left out, and the form
+lists their names below the Return To Service QC table. This allows you to
+create generic, multi-unit templates that reference unit-specific return to
+service test lists.
 
 Once you have filled out the fields, click `Save`.
 

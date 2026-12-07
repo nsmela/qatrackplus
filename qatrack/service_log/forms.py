@@ -177,7 +177,13 @@ class ReturnToServiceQAForm(forms.ModelForm):
 
         if self.unit_field:
             utc_queryset = qa_models.get_active_unit_test_collections_for_unit(self.unit_field)
-            self.fields['unit_test_collection'].queryset = utc_queryset
+            self.fields['unit_test_collection'].queryset = utc_queryset.select_related('frequency')
+
+            # a test list may be assigned to a unit at more than one frequency, so
+            # show the frequency to tell those apart (see issue #900)
+            self.fields['unit_test_collection'].label_from_instance = lambda utc: '(%s) %s' % (
+                utc.frequency.name if utc.frequency else 'Ad Hoc', utc.name
+            )
 
             self.fields['unit_test_collection'].widget.attrs.update({
                 'disabled': not self.user.has_perm('service_log.add_returntoserviceqa')

@@ -1677,6 +1677,11 @@ def service_event_template_searcher(request):
     A template whose return to service QC is assigned to other units only is
     still returned, with an empty `return_to_service_utcs` list, so that a
     single template can be shared by units with differing QC (see issue #829).
+
+    A test list assigned to the unit more than once (e.g. at two frequencies)
+    contributes every one of those assignments, and the names of any template
+    QC with no active assignment on the unit are listed in
+    `return_to_service_skipped` so the form can tell the user (see issue #900).
     """
 
     qs = sl_models.ServiceEventTemplate.objects.prefetch_related(
@@ -1702,8 +1707,11 @@ def service_event_template_searcher(request):
     tlc_ct = ContentType.objects.get_for_model(qa_models.TestListCycle)
     utcs = qa_models.UnitTestCollection.objects.active().filter(
         unit_id=unit_id,
-    ).values_list("content_type_id", "object_id", "pk")
-    utcs = {(ct, obj_id): pk for ct, obj_id, pk in utcs}
+    ).order_by("pk").values_list("content_type_id", "object_id", "pk")
+    # a test list may be assigned to the unit more than once (e.g. at different frequencies)
+    utcs_by_obj = collections.defaultdict(list)
+    for ct, obj_id, pk in utcs:
+        utcs_by_obj[(ct, obj_id)].append(pk)
 
     unit_tls = set(qa_models.get_utc_tl_ids(units=[unit], active=True, include_cycles=False))
     unit_tlcs = set(qa_models.get_utc_tlc_ids(units=[unit], active=True))
@@ -1711,6 +1719,7 @@ def service_event_template_searcher(request):
     # match any return to service test lists and cycles that are assigned to this unit
     sts = qs.values_list("pk", "return_to_service_test_lists", "return_to_service_cycles")
     rts_utcs = {}
+    rts_unlocked = {}
     for template_id, rts_qc_ids in groupby(sts, lambda x: x[0]):
 
         # get return to service test lists and test list cycles for this template
@@ -1726,8 +1735,18 @@ def service_event_template_searcher(request):
         matching_tl_ids = rts_tl_ids & unit_tls
         matching_tlc_ids = rts_tlc_ids & unit_tlcs
 
-        rts_utcs[template_id] = [utcs[(tl_ct.id, tl_id)] for tl_id in matching_tl_ids]
-        rts_utcs[template_id] += [utcs[(tlc_ct.id, tlc_id)] for tlc_id in matching_tlc_ids]
+        matching = [utcs_by_obj[(tl_ct.id, tl_id)] for tl_id in matching_tl_ids]
+        matching += [utcs_by_obj[(tlc_ct.id, tlc_id)] for tlc_id in matching_tlc_ids]
+        rts_utcs[template_id] = [pk for pks in matching for pk in pks]
+        # the user only performs one of several assignments of the same QC, so
+        # the form must let them clear the rows they don't need
+        rts_unlocked[template_id] = [pk for pks in matching if len(pks) > 1 for pk in pks]
+
+    def skipped_names(st):
+        """Names of template QC with no active assignment on this unit, which can't be added to the form"""
+        tls = [tl.name for tl in st.return_to_service_test_lists.all() if tl.pk not in unit_tls]
+        tlcs = [tlc.name for tlc in st.return_to_service_cycles.all() if tlc.pk not in unit_tlcs]
+        return sorted(tls + tlcs)
 
     results = [{
         'id': st.id,
@@ -1738,6 +1757,8 @@ def service_event_template_searcher(request):
         'is_review_required': st.is_review_required,
         'name': st.name,
         'return_to_service_utcs': rts_utcs.get(st.id, []),
+        'return_to_service_unlocked': rts_unlocked.get(st.id, []),
+        'return_to_service_skipped': skipped_names(st),
     } for st in qs]
 
     return JsonResponse(results, encoder=QATrackJSONEncoder, safe=False)
