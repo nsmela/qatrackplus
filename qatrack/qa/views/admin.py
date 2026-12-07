@@ -223,10 +223,23 @@ class ImportTestPack(PermissionRequiredMixin, FormView):
                 test_list_keys=tls,
                 cycle_keys=cycles,
             )
-            count_msg = ", ".join("%d/%d %s's" % (counts[k], totals[k], k) for k in totals)
-            msg = _("Test Pack import successfully: %(item_counts)s were imported.") % {'item_counts': count_msg}
-
-            messages.success(self.request, msg)
+            if not sum(counts.values()):
+                # still back to the import page, to choose some and try again
+                messages.warning(self.request, _(
+                    "Nothing was imported because no tests, test lists or test list cycles were selected. "
+                    "Select the ones you want and import again."
+                ))
+            else:
+                labels = {
+                    'tests': _("%(count)d of %(total)d tests"),
+                    'testlists': _("%(count)d of %(total)d test lists"),
+                    'testlistcycles': _("%(count)d of %(total)d test list cycles"),
+                }
+                count_msg = ", ".join(
+                    labels[k] % {'count': counts[k], 'total': totals[k]} for k in totals if k in labels
+                )
+                msg = _("Test pack imported: %(item_counts)s.") % {'item_counts': count_msg}
+                messages.success(self.request, msg)
         except:  # noqa: E722
             msg = _("Sorry, but an error occurred when trying to import your TestPack. Please file a bug report.")
             logger.exception(msg)

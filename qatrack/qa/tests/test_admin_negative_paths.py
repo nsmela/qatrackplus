@@ -22,6 +22,7 @@ from bs4 import BeautifulSoup
 from django.apps import apps
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission
+from django.contrib.messages import get_messages
 from django.db import transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -426,7 +427,15 @@ class PackChecks(NegativePathsBase):
         ):
             with self.subTest(**{k: str(v) for k, v in extra.items()}):
                 resp = self.client.post(reverse('admin:qa_import_testpack'), self.import_data(pack, **extra))
+                # back to the import page, warning that nothing was imported
                 self.assertEqual(resp.status_code, 302)
+                self.assertEqual(resp['Location'], reverse('admin:qa_import_testpack'))
+                sent = [(m.level_tag, str(m)) for m in get_messages(resp.wsgi_request)]
+                # (messages not yet shown pile up, as no redirect is followed here)
+                self.assertTrue(sent)
+                for level, text in sent:
+                    self.assertEqual(level, 'warning')
+                    self.assertIn('Nothing was imported', text)
                 self.assertUnchanged(before)
 
     def test_after_an_import_next_only_goes_to_this_site(self):
@@ -472,6 +481,8 @@ class PackChecks(NegativePathsBase):
         resp = self.client.post(reverse('admin:qa_import_testpack'), self.import_data(pack))
         self.assertEqual(resp.status_code, 302)
         self.assertChanged(before, 'qa.TestList')
+        sent = [(m.level_tag, str(m)) for m in get_messages(resp.wsgi_request)]
+        self.assertEqual(sent, [('success', 'Test pack imported: 1 of 1 test lists.')])
         self.assertEqual(models.TestList.objects.filter(name__startswith=self.test_list.name).count(), 2)
 
 
