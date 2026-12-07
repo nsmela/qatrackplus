@@ -2,27 +2,43 @@
 
 > **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
 
-Three small front-end/display bugs about attachments. All independent; one commit each.
+Status: **all three fixes committed and independently reviewed; review-required changes applied. Ready for a human read-through and a PR to `develop`.**
 
-## Issues
+## What is on this branch
 
-### #668 Service event: added attachment not showing on page
-- Proven on `develop`: each change of the file input **replaces** the displayed name list with `$attach_names.html(fnames)` in three places:
-  - `qatrack/service_log/static/service_log/js/sl_serviceevent.js:677`
-  - `qatrack/faults/static/faults/js/faults.js:314`
-  - `qatrack/parts/static/parts/js/p_part.js:144`
-- Not proven: whether the earlier *files* are also dropped from the upload, or only their names. A plain `<input type=file multiple>` replaces its FileList on each pick, so most likely the files are lost too. Check in a browser before choosing the fix.
-- Resolve: keep an accumulated list of picked files (a `DataTransfer` object assigned back to `input.files`) and render names from that list. Put the helper in one shared place and call it from all three pages rather than patching three copies. The maintainer said a fault-log fix was submitted once; it is not on `develop`.
-- Test: JS only, so cover with a Selenium test if the suite makes that cheap, otherwise describe the manual check in the PR.
+| Commit | Issue | Change |
+|---|---|---|
+| "Show a missing attachment file as marked text instead of a link" | Refs #765 | The shared `attachment_link` filter and `ti_attachment_img` (`qatrack/attachments/templatetags/attach_tags.py`) show the name plus "(File missing)" when the file is gone. List pages opt out (`check_exists=False` in `qatrack/attachments/views.py`) to avoid a file check per row. |
+| "Say what went wrong when an upload fails on the perform page" | Fixes #662 | `Upload.post` (`qatrack/qa/views/perform.py`) answers an `OSError` from saving the upload with a sentence naming the media folder instead of a traceback. `qa.js` shows "Server Error (status)" instead of the server's HTML error page, and "Upload failed" when there is no response. |
+| "Keep earlier attachment picks when browsing for more files" | Fixes #668 | One helper, `keepAttachmentPicks` in `qatrack/service_log/static/service_log/js/sl_utils.js`, used by the service event, fault and part forms: picks accumulate, each has an x to remove it, a file picked twice is added once, names are escaped. |
 
-### #662 Ambiguous upload error
-- Proven on `develop`: `qatrack/qa/static/qa/js/qa.js:757` shows only "You may need to increase the maximum request size on your server" for any failed upload.
-- Resolve: show the server's own error text/status when there is one, and reserve the request-size hint for HTTP 413. Mention media-folder permissions for 500. Text only; no behaviour change.
+## What was proven
 
-### #765 Missing attachments are still linked
-- Proven on `develop`: `Attachment.file_exists` (`qatrack/attachments/models.py:186`) and the `check_attachments` command exist (PR #793), but no template uses `file_exists`, so a missing file still renders as a working link.
-- Resolve: in the attachment-rendering templates/tags, render a missing file as plain text with a "file missing" marker instead of a link. Find the render sites with `git grep -n "attachment.url\|\.attachment\.url" qatrack`; note `attachment_info()` in `qatrack/qa/views/perform.py:94` calls `.size` and `.url` and may raise for a missing file. Beware N+1 `stat` calls on list pages: only check on detail pages.
-- Out of scope: the "notify admins" idea in the issue (needs a decision).
+- Each bug was reproduced on `develop` first; each new test fails without its fix and passes with it (checked by the fix thread and again by a separate reviewer or, for the review changes, when they were applied).
+- Combined run on this branch: `uv run pytest -m "not selenium" -n 4 qatrack/qa qatrack/attachments qatrack/service_log qatrack/faults qatrack/parts qatrack/reports qatrack/qatrack_core` gave 1611 tests, 0 failures, 5 skipped. Selenium: `TestUploadErrorMessage` and all of `qatrack/service_log/tests/test_selenium.py` pass. `makemigrations --dry-run`: no changes. `scripts/check_release_notes.py upstream/develop`: passes.
+- #765: with the fix removed, the test list instance view and review pages answer 500 (`FileNotFoundError`) when a test image file is missing; with it they answer 200. Labels and file names are escaped (checked with `<script>` in a label).
+- #662: an unwritable media folder was reproduced in a browser (read-only media mount): before, "Failed" with a Python traceback; that path now returns the media-folder sentence (view test). 413, 500, 403 and an aborted request were checked in Chromium with route interception, and a real 403 by removing the CSRF cookie.
+- #668: before the fix, picking `first`, then `second` + `third`, listed and saved only the last pick, on the service event, fault and part forms (Chromium). The Selenium test (pick twice, remove one, pick a duplicate, save) passes on Firefox (2 of 2) and Chromium (3 of 3) and fails on the unfixed scripts.
+
+## Not verified
+
+- #668: the final helper (with remove and duplicate skip) was exercised in a browser on the **service event form only**, through the Selenium test. The reviewer ran an equivalent prototype on the fault form; the part form and the fault form were not re-run after the final edit. Check both by hand: pick twice, remove one, save, confirm the saved files.
+- #668 on Safari and Edge; a real native Cancel in the file dialog.
+- #765 in a browser (no screenshots); non-filesystem storage.
+- Tests ran on sqlite only.
+
+## For the reviewer to accept knowingly
+
+- #765 is partial on purpose ("Refs"). Still open: missing-file marking on list pages, in the API, in report files and inline images; notifying admins. "File missing" has no French or Spanish catalogue entry yet.
+- #668's reporter wrote that the second files are "not shown until you save". That wording could not be reproduced; what reproduces is the first pick being dropped from the list and the upload. The maintainer's PR #810 (on `feature/htmx`, not `develop`) fixes faults the same way, so `faults.js` here will overlap with it; say so in the PR.
+- #662: the API upload handler (`UploadHandler.process`) still returns a traceback for the same failure.
+
+## Found on the way, not fixed here (worth their own issues)
+
+- The Test List Instance Details report shows "True" as the link text of attachments (`reports/qc/testlistinstance_details.html` calls `attachment_link:True`, which binds to the label).
+- The fault modal on the perform-QC page never uploads attachments (`$faultForm.serialize()` leaves the file input out).
+- Test list instance attachments on the perform page (`qa.js`) still replace the selection on a second Browse.
+- After an upload error the status button keeps both `btn-warning` and `btn-danger`.
 
 ## Ground rules for whoever picks this up
 
