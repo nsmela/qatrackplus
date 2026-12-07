@@ -252,52 +252,46 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
         context['form'] = form
 
         if form.is_valid() and self.request.POST.get('stage') == '1':
-            cleaned_data = form.cleaned_data
-            source_unit = cleaned_data.get("source_unit")
-            dest_unit = cleaned_data.get("dest_unit")
-            source_testlist_pk = cleaned_data.get("source_testlist")
-            ctype = ContentType.objects.get(model=cleaned_data.get("content_type"))
-
-            ModelClass = ctype.model_class()  # either TestList or TestListCycle
-            source_testlist = ModelClass.objects.get(pk=source_testlist_pk)
-            all_tests = source_testlist.all_tests()
-
-            utis = models.UnitTestInfo.objects.filter(test__in=all_tests).select_related(
-                "reference",
-                "tolerance",
-                "test",
-            ).order_by("test")
-
-            dest_utis = utis.filter(unit=dest_unit)
-            source_utis = utis.filter(unit=source_unit)
-            source_utis = {uti.test.pk: uti for uti in source_utis}
-            dest_source_utis = [(dest_uti, source_utis[dest_uti.test.pk]) for dest_uti in dest_utis]
-            context["dest_source_utis"] = dest_source_utis
-            context["source_test_list"] = source_testlist
-            context["source_unit"] = source_unit
-            context["dest_unit"] = dest_unit
+            # the preview lists every test the copy would touch, from the same plan
+            # form.save() follows, so the two can't disagree about what changes
+            rows, missing_dest = form.plan()
+            context["copy_rows"] = rows
+            context["copy_missing_dest"] = missing_dest
+            context["source_test_list"] = form.source_collection()
+            context["source_unit"] = form.cleaned_data["source_unit"]
+            context["dest_unit"] = form.cleaned_data["dest_unit"]
 
         return context
 
-    def _report_copy(self, dest_unit, changed, matching):
-        """Say how many tests the copy changed, and how many already matched."""
-        if not changed:
+    def _report_copy(self, source_unit, dest_unit, changed, matching, skipped):
+        """Say how many tests the copy changed, how many already matched, and how many
+        were left alone because the source unit has no settings for them."""
+        if not changed and not skipped:
             messages.info(self.request, _(
                 "Nothing was changed: every test on %(unit)s already had the same reference and tolerance."
             ) % {"unit": dest_unit.name})
             return
-        msg = ngettext(
-            "Copied the reference and tolerance to %(count)d test on %(unit)s.",
-            "Copied the references and tolerances to %(count)d tests on %(unit)s.",
-            changed,
-        ) % {"count": changed, "unit": dest_unit.name}
+        if changed:
+            msg = ngettext(
+                "Copied the reference and tolerance to %(count)d test on %(unit)s.",
+                "Copied the references and tolerances to %(count)d tests on %(unit)s.",
+                changed,
+            ) % {"count": changed, "unit": dest_unit.name}
+        else:
+            msg = _("Nothing was changed on %(unit)s.") % {"unit": dest_unit.name}
         if matching:
             msg += " " + ngettext(
                 "%(count)d test already had them and was left as it was.",
                 "%(count)d tests already had them and were left as they were.",
                 matching,
             ) % {"count": matching}
-        messages.success(self.request, msg)
+        if skipped:
+            msg += " " + ngettext(
+                "%(count)d test has no settings on %(unit)s to copy, so it was left as it was.",
+                "%(count)d tests have no settings on %(unit)s to copy, so they were left as they were.",
+                skipped,
+            ) % {"count": skipped, "unit": source_unit.name}
+        (messages.success if changed else messages.info)(self.request, msg)
 
     def form_valid(self, form):
         if 'cancel' in self.request.POST:
@@ -310,7 +304,7 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
             return self.render_to_response(self.get_context_data(form=form))
         elif stage == '2' and self.request.POST.get('confirm') == 'Confirm':
             try:
-                changed, matching = form.save(self.request.user)
+                changed, matching, skipped = form.save(self.request.user)
             except Exception:
                 logger.exception("Error copying references and tolerances")
                 form.add_error(None, _(
@@ -318,6 +312,8 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
                     "reference and tolerance it had before."
                 ))
                 return self.form_invalid(form)
-            self._report_copy(form.cleaned_data["dest_unit"], changed, matching)
+            self._report_copy(
+                form.cleaned_data["source_unit"], form.cleaned_data["dest_unit"], changed, matching, skipped,
+            )
             return super().form_valid(form)
         return self.render_to_response(self.get_context_data(form=form))

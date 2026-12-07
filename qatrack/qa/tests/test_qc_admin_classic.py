@@ -610,7 +610,7 @@ class TestClassicActionPages(ClassicData, TestCase):
         # the confirmation lists what will change: the test, then 100 and the tolerance from Linac One
         soup = BeautifulSoup(response.content.decode(), 'html.parser')
         rows = [[td.get_text(strip=True) for td in tr.find_all('td')] for tr in soup.select('#copy-preview tbody tr')]
-        self.assertIn(['Output', '--', '--', '100', str(self.tolerance)], rows)
+        self.assertIn(['Output', '--', '--', '100', str(self.tolerance), 'Will change'], rows)
         # only the Confirm button posts confirm; Cancel is a link back to the list
         self.assertContains(response, '<button type="submit" name="confirm" value="Confirm"')
         self.assertContains(response, 'href="%s"' % admin_url(models.UnitTestInfo, 'changelist'))

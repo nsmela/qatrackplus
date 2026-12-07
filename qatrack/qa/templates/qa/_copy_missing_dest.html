@@ -1,0 +1,5 @@
+{% load i18n %}{% comment %}
+The tests of the chosen list that aren't on the destination unit (copy_missing_dest),
+so Copy References & Tolerances can't copy to them; shared by the card and classic previews.
+{% endcomment %}{% blocktrans with dest=dest_unit count count=copy_missing_dest|length %}{{ count }} test in this list isn't on {{ dest }}, so nothing is copied to it.{% plural %}{{ count }} tests in this list aren't on {{ dest }}, so nothing is copied to them.{% endblocktrans %}
+<span class="qcr-missing-tests">({{ copy_missing_dest|join:", " }})</span>

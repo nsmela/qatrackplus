@@ -2,8 +2,10 @@
 {% comment %}
 The preview cards of Copy References & Tolerances, included by
 admin/qa/unittestinfo/copy_refs_and_tols.html inside its confirm form. Context:
-source_test_list, source_unit, dest_unit and dest_source_utis ((destination, source)
-UnitTestInfo pairs), from CopyReferencesTolerancesView.
+source_test_list, source_unit, dest_unit, copy_rows and copy_missing_dest, from
+CopyReferencesTolerancesView (copy_rows is CopyReferencesAndTolerancesForm.plan(), the
+same plan the copy itself follows: each row's status says whether that test changes,
+already matches, or is left as it is because the source unit has no settings for it).
 {% endcomment %}
 <div class="tl-details-card qc-card qcr-card" id="qc-card-copy-summary">
   <div class="tl-card-header">
@@ -26,9 +28,9 @@ UnitTestInfo pairs), from CopyReferencesTolerancesView.
   <div class="tl-card-header">
     <i class="fa fa-list-alt" aria-hidden="true"></i>
     <h2 class="tl-card-title">{% trans "Changes" %}</h2>
-    <span class="tl-count-badge">{{ dest_source_utis|length }}</span>
+    <span class="tl-count-badge">{{ copy_rows|length }}</span>
   </div>
-  {% if dest_source_utis %}
+  {% if copy_rows %}
     <div class="tl-card-body">
       <p class="qcr-card-note">
         {% blocktrans with dest=dest_unit source=source_unit %}Each test's reference and tolerance on {{ dest }} will be replaced with the ones from {{ source }}. Nothing is copied until you click Copy References & Tolerances.{% endblocktrans %}
@@ -43,21 +45,32 @@ UnitTestInfo pairs), from CopyReferencesTolerancesView.
             <th scope="col">{% blocktrans with unit=dest_unit %}{{ unit }} Current Tolerance{% endblocktrans %}</th>
             <th scope="col">{% trans "New Reference" %}</th>
             <th scope="col">{% trans "New Tolerance" %}</th>
+            <th scope="col">{% trans "Result" %}</th>
           </tr>
         </thead>
         <tbody>
-          {% for dest, source in dest_source_utis %}
-            <tr>
-              <td>{{ dest.test }}</td>
-              <td>{% if dest.reference %}{{ dest.reference|reference_display:dest.test }}{% else %}<span class="qc-empty">{% trans "Not set" %}</span>{% endif %}</td>
-              <td>{% if dest.tolerance %}{{ dest.tolerance }}{% else %}<span class="qc-empty">{% trans "Not set" %}</span>{% endif %}</td>
-              <td class="qcr-new">{% if source.reference %}{{ source.reference|reference_display:source.test }}{% else %}<span class="qc-empty">{% trans "Not set" %}</span>{% endif %}</td>
-              <td class="qcr-new">{% if source.tolerance %}{{ source.tolerance }}{% else %}<span class="qc-empty">{% trans "Not set" %}</span>{% endif %}</td>
+          {% for row in copy_rows %}
+            <tr class="qcr-row-{{ row.status }}">
+              <td>{{ row.test }}</td>
+              <td>{% if row.dest.reference %}{{ row.dest.reference|reference_display:row.test }}{% else %}<span class="qc-empty">{% trans "Not set" %}</span>{% endif %}</td>
+              <td>{% if row.dest.tolerance %}{{ row.dest.tolerance }}{% else %}<span class="qc-empty">{% trans "Not set" %}</span>{% endif %}</td>
+              {% if row.source %}
+                <td class="qcr-new">{% if row.source.reference %}{{ row.source.reference|reference_display:row.test }}{% else %}<span class="qc-empty">{% trans "Not set" %}</span>{% endif %}</td>
+                <td class="qcr-new">{% if row.source.tolerance %}{{ row.source.tolerance }}{% else %}<span class="qc-empty">{% trans "Not set" %}</span>{% endif %}</td>
+              {% else %}
+                <td colspan="2"><span class="qc-empty">{% blocktrans with source=source_unit %}No settings on {{ source }}{% endblocktrans %}</span></td>
+              {% endif %}
+              <td>{% include "qa/_copy_row_result.html" %}</td>
             </tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+    {% if copy_missing_dest %}
+      <div class="tl-card-body">
+        <p class="qcr-card-note" id="qcr-copy-missing-dest">{% include "qa/_copy_missing_dest.html" %}</p>
+      </div>
+    {% endif %}
   {% else %}
     <div class="tl-card-body">
       <p class="qc-empty">{% blocktrans with dest=dest_unit %}None of this test list's tests are on {{ dest }}, so there's nothing to copy.{% endblocktrans %}</p>

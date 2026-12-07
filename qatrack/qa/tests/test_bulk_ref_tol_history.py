@@ -151,8 +151,8 @@ class TestCopyHistory(TestCase):
     def test_save_returns_changed_and_matching(self):
         form = CopyReferencesAndTolerancesForm(self.data)
         self.assertTrue(form.is_valid(), form.errors)
-        self.assertEqual(form.save(self.user), (2, 1))
-        self.assertEqual(form.save(self.user), (0, 3))
+        self.assertEqual(form.save(self.user), (2, 1, 0))
+        self.assertEqual(form.save(self.user), (0, 3, 0))
 
     def test_messages_give_the_real_numbers(self):
         self.assertIn(
@@ -419,7 +419,7 @@ class TestCopyCases(TestCase):
         self.set(self.u1, test)
         old_ref = qa_utils.create_reference(value=3)
         dest = self.set(self.u2, test, old_ref, self.tol)
-        self.assertEqual(self.copy(tl), (1, 0))
+        self.assertEqual(self.copy(tl), (1, 0, 0))
         dest.refresh_from_db()
         self.assertIsNone(dest.reference)
         self.assertIsNone(dest.tolerance)
@@ -432,7 +432,7 @@ class TestCopyCases(TestCase):
         tl = self.one_test_list(test)
         src = self.set(self.u1, test, qa_utils.create_reference(value=7))
         dest = self.set(self.u2, test)
-        self.assertEqual(self.copy(tl), (1, 0))
+        self.assertEqual(self.copy(tl), (1, 0, 0))
         dest.refresh_from_db()
         self.assertEqual(dest.reference, src.reference)
         self.assertIsNone(dest.tolerance)
@@ -445,7 +445,7 @@ class TestCopyCases(TestCase):
         tl = self.one_test_list(test)
         self.set(self.u1, test, tol=self.tol)
         dest = self.set(self.u2, test)
-        self.assertEqual(self.copy(tl), (1, 0))
+        self.assertEqual(self.copy(tl), (1, 0, 0))
         dest.refresh_from_db()
         self.assertIsNone(dest.reference)
         self.assertEqual(dest.tolerance, self.tol)
@@ -463,7 +463,7 @@ class TestCopyCases(TestCase):
         self.assign(cycle, self.u2)
         for test in (t1, t2):
             self.set(self.u1, test, qa_utils.create_reference(value=5), self.tol)
-        self.assertEqual(self.copy(cycle, 'testlistcycle'), (2, 0))
+        self.assertEqual(self.copy(cycle, 'testlistcycle'), (2, 0, 0))
         for test in (t1, t2):
             dest = models.UnitTestInfo.objects.get(unit=self.u2, test=test)
             self.assertEqual(dest.tolerance, self.tol)
@@ -480,7 +480,7 @@ class TestCopyCases(TestCase):
         self.assign(parent, self.u1)
         self.assign(parent, self.u2)
         self.set(self.u1, child_test, qa_utils.create_reference(value=8), self.tol)
-        self.assertEqual(self.copy(parent), (1, 1))
+        self.assertEqual(self.copy(parent), (1, 1, 0))
         dest = models.UnitTestInfo.objects.get(unit=self.u2, test=child_test)
         self.assertEqual(dest.reference.value, 8)
         self.assertEqual(models.UnitTestInfoChange.objects.get().unit_test_info, dest)
@@ -497,7 +497,7 @@ class TestCopyCases(TestCase):
         yes = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
         self.set(self.u1, door, yes)
         self.set(self.u1, choice, tol=mc_tol)
-        self.assertEqual(self.copy(tl), (2, 0))
+        self.assertEqual(self.copy(tl), (2, 0, 0))
         dest_door = models.UnitTestInfo.objects.get(unit=self.u2, test=door)
         dest_choice = models.UnitTestInfo.objects.get(unit=self.u2, test=choice)
         self.assertEqual(dest_door.reference, yes)
@@ -525,7 +525,7 @@ class TestCopyCases(TestCase):
         self.set(self.u1, door, yes)
         dest = self.set(self.u2, door, qa_utils.create_reference(value=1, ref_type=models.NUMERICAL))
         # a type fix, not a change of value: counted as matching, no history
-        self.assertEqual(self.copy(tl), (0, 1))
+        self.assertEqual(self.copy(tl), (0, 1, 0))
         dest.refresh_from_db()
         self.assertEqual(dest.reference, yes)
         self.assertFalse(models.UnitTestInfoChange.objects.exists())
@@ -536,6 +536,6 @@ class TestCopyCases(TestCase):
         self.set(self.u1, door, qa_utils.create_reference(value=1, ref_type=models.NUMERICAL))
         yes = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
         dest = self.set(self.u2, door, yes)
-        self.assertEqual(self.copy(tl), (0, 1))
+        self.assertEqual(self.copy(tl), (0, 1, 0))
         dest.refresh_from_db()
         self.assertEqual(dest.reference, yes)

@@ -2,7 +2,7 @@
 {% comment %}
 Classic mode (settings.QC_ADMIN_CLASSIC): Copy References & Tolerances (CopyReferencesTolerancesView).
 Restored from before the QC admin redesign, with two safety changes: the confirmation
-lists what will change (dest_source_utis, as the card page does), and only the Confirm
+lists what will change (copy_rows, as the card page does), and only the Confirm
 button posts confirm=Confirm. Cancel is a link back to the list, so it can never copy
 (the old page posted confirm with every button, so its Cancel copied too).
 {% endcomment %}
@@ -24,7 +24,7 @@ button posts confirm=Confirm. Cancel is a link back to the list, so it can never
     <p>{{ field.label_tag }} {{ field }}{% if field.help_text %} <span class="helptext">{{ field.help_text }}</span>{% endif %}</p>
   {% endfor %}
 
-  {% if dest_source_utis %}
+  {% if copy_rows %}
     <table class="table table-condensed" id="copy-preview">
       <thead>
         <tr>
@@ -33,27 +33,36 @@ button posts confirm=Confirm. Cancel is a link back to the list, so it can never
           <th>{% blocktrans with unit=dest_unit %}{{ unit }} Current Tolerance{% endblocktrans %}</th>
           <th>{% trans "New Reference" %}</th>
           <th>{% trans "New Tolerance" %}</th>
+          <th>{% trans "Result" %}</th>
         </tr>
       </thead>
       <tbody>
-        {% for dest, source in dest_source_utis %}
-          <tr>
-            <td>{{ dest.test }}</td>
-            <td>{% if dest.reference %}{{ dest.reference|reference_display:dest.test }}{% else %}<em>--</em>{% endif %}</td>
-            <td>{% firstof dest.tolerance "--" %}</td>
-            <td>{% if source.reference %}{{ source.reference|reference_display:source.test }}{% else %}<em>--</em>{% endif %}</td>
-            <td>{% firstof source.tolerance "--" %}</td>
+        {% for row in copy_rows %}
+          <tr class="copy-{{ row.status }}">
+            <td>{{ row.test }}</td>
+            <td>{% if row.dest.reference %}{{ row.dest.reference|reference_display:row.test }}{% else %}<em>--</em>{% endif %}</td>
+            <td>{% firstof row.dest.tolerance "--" %}</td>
+            {% if row.source %}
+              <td>{% if row.source.reference %}{{ row.source.reference|reference_display:row.test }}{% else %}<em>--</em>{% endif %}</td>
+              <td>{% firstof row.source.tolerance "--" %}</td>
+            {% else %}
+              <td colspan="2"><em>{% blocktrans with source=source_unit %}No settings on {{ source }}{% endblocktrans %}</em></td>
+            {% endif %}
+            <td>{% include "qa/_copy_row_result.html" %}</td>
           </tr>
         {% endfor %}
       </tbody>
     </table>
+    {% if copy_missing_dest %}
+      <p class="help-block" id="copy-missing-dest">{% include "qa/_copy_missing_dest.html" %}</p>
+    {% endif %}
     <input type="hidden" name="stage" value="2">
   {% else %}
     <input type="hidden" name="stage" value="1">
   {% endif %}
 
   <div class="submit-row">
-    {% if dest_source_utis %}
+    {% if copy_rows %}
       <button type="submit" name="confirm" value="Confirm" class="default">{% trans 'Confirm' %}</button>
       <a href="{% url 'admin:qa_unittestinfo_changelist' %}">{% trans 'Cancel' %}</a>
     {% else %}

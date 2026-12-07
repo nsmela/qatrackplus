@@ -182,6 +182,13 @@ anything is copied. Click ``Copy References & Tolerances`` to copy them,
 ``Change Selection`` to go back and pick different units or test lists, or
 ``Cancel`` to leave without copying anything.
 
+The last column says what will happen to each test: *Will change*, *Already
+the same*, or *Left as it is*. A test is left as it is when the source unit has
+no settings for it at all (shown as *No settings on* the source unit), so there
+is nothing to copy; its reference and tolerance on the destination unit stay as
+they were, and nothing is added to its history. Tests in the list that aren't on
+the destination unit are named below the table; nothing is copied to them.
+
 Each test whose reference or tolerance changes gets an entry in its reference &
 tolerance history, recording who copied it and a comment naming the unit and
 test list (cycle) it was copied from (for example, *Copied from Linac 1

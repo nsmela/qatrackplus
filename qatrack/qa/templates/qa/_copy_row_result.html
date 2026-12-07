@@ -1,0 +1,4 @@
+{% load i18n %}{% comment %}
+What Copy References & Tolerances does to one test (row, a CopyRow from
+CopyReferencesAndTolerancesForm.plan()); shared by the card and classic previews.
+{% endcomment %}{% if row.status == "change" %}{% trans "Will change" %}{% elif row.status == "match" %}{% trans "Already the same" %}{% else %}{% trans "Left as it is" %}{% endif %}
