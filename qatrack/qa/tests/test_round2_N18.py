@@ -67,11 +67,11 @@ class TestReferenceChangedFlag(TestCase):
         return qa_models.UnitTestInfoChange.objects.filter(unit_test_info=uti).latest('changed')
 
     def test_machine_same_value_typed_differently_not_flagged(self):
-        # "100.0" differs from the shown "100", so the form saves a new Reference,
-        # but its value is the same
+        # "100.0" differs from the shown "100", but its value is the same, so the
+        # form keeps the current Reference rather than saving a copy of it
         change = self._machine_post(self.uti, {'reference_value': '100.0', 'tolerance': self.abs_tol2.pk})
         self.uti.refresh_from_db()
-        self.assertNotEqual(self.uti.reference_id, self.old_ref.pk)
+        self.assertEqual(self.uti.reference_id, self.old_ref.pk)
         self.assertFalse(change.reference_changed)
         self.assertTrue(change.tolerance_changed)
 

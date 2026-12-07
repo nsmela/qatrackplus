@@ -90,6 +90,17 @@ As of version 0.3.0 users may add a comment when updating references and
 tolerances and this comment will be shown with the history of changes for the
 reference and tolerance.
 
+Entering the reference a test already has (``100.0`` for a reference of 100,
+say) keeps the current reference, along with who set it and when, rather than
+saving a copy of it. Your comment is still added to the history, with the
+reference shown as unchanged.
+
+One exception: Yes/No references saved by older versions of QATrack+ were
+stored as the numbers 1 and 0, and some reports still show them that way.
+Saving (or copying) the same Yes or No for such a test replaces it with a
+proper Yes/No reference. The value hasn't changed, so nothing is added to the
+history for that alone.
+
 .. figure:: images/setting_refs_and_tols/history.png
    :alt: Reference and tolerance history
 
@@ -120,7 +131,9 @@ a message explaining why.
 On the next page choose the tolerance and reference to give every selected
 test, add a comment saying why you're making the change (it is saved in each
 test's reference & tolerance history), then click
-``Set References & Tolerances``.
+``Set References & Tolerances``. Only the tests whose reference or tolerance
+actually changes get a history entry: a test that already had the values you
+chose is left as it was, with nothing added to its history.
 
 * Leave the tolerance on ``Keep each test's current tolerance`` to change only
   the reference, or choose ``No tolerance (clear it)`` to remove it.
@@ -168,6 +181,13 @@ Finally, you will see every reference and tolerance that will change, before
 anything is copied. Click ``Copy References & Tolerances`` to copy them,
 ``Change Selection`` to go back and pick different units or test lists, or
 ``Cancel`` to leave without copying anything.
+
+Each test whose reference or tolerance changes gets an entry in its reference &
+tolerance history, recording who copied it and a comment naming the unit and
+test list (cycle) it was copied from (for example, *Copied from Linac 1
+(Daily QC)*). Tests that already had the same values are left as they are, so
+copying again adds nothing. The copy is all or nothing: if something goes wrong
+part-way, none of the tests are changed.
 
 .. figure:: images/setting_refs_and_tols/copy_ref_tols_confirm.png
    :alt: Copy ref tols confirm

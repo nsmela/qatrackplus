@@ -8,78 +8,18 @@ from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.http import JsonResponse
-from django.shortcuts import HttpResponse, HttpResponseRedirect
+from django.shortcuts import HttpResponse
 from django.urls import reverse, reverse_lazy
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
+from django.utils.translation import ngettext
 from django.views.generic import FormView
-from formtools.preview import FormPreview
 
 from qatrack.qa import models
 from qatrack.qa.forms.admin import CopyReferencesAndTolerancesForm
 from qatrack.qa.testpack import add_testpack, create_testpack
 
 logger = logging.getLogger('qatrack')
-
-
-
-
-class CopyReferencesAndTolerances(FormPreview):
-
-    form_template = 'admin/qa/unittestinfo/copy_refs_and_tols.html'
-    preview_template = 'admin/qa/unittestinfo/copy_refs_and_tols_preview.html'
-
-    def get_context(self, request, form):
-
-        context = super().get_context(request, form)
-        context['title'] = _("Copy References & Tolerances")
-        if not request.POST:
-            return context
-
-        if not form.is_valid():
-            return context
-
-        cleaned_data = form.cleaned_data
-
-        source_unit = cleaned_data.get("source_unit")
-        dest_unit = cleaned_data.get("dest_unit")
-        source_testlist_pk = cleaned_data.get("source_testlist")
-        ctype = ContentType.objects.get(model=cleaned_data.get("content_type"))
-
-        ModelClass = ctype.model_class()  # either TestList or TestListCycle
-
-        source_testlist = ModelClass.objects.get(pk=source_testlist_pk)
-        all_tests = source_testlist.all_tests()
-
-        utis = models.UnitTestInfo.objects.filter(test__in=all_tests).select_related(
-            "reference",
-            "tolerance",
-            "test",
-        ).order_by("test")
-
-        dest_utis = utis.filter(unit=dest_unit)
-        source_utis = utis.filter(unit=source_unit)
-        source_utis = {uti.test.pk: uti for uti in source_utis}
-        dest_source_utis = [(dest_uti, source_utis[dest_uti.test.pk]) for dest_uti in dest_utis]
-        context["dest_source_utis"] = dest_source_utis
-        context["source_test_list"] = source_testlist
-        context["source_unit"] = source_unit
-        context["dest_unit"] = dest_unit
-
-        return context
-
-    def done(self, request, cleaned_data):
-
-        if 'cancel' in request.POST:
-            messages.warning(request, _("Copy references & tolerances cancelled"))
-        else:
-            form = CopyReferencesAndTolerancesForm(request.POST)
-            form.full_clean()
-            form.save()
-
-            messages.success(request, _("References & tolerances successfully copied"))
-
-        return HttpResponseRedirect(reverse('admin:qa_copy_refs_and_tols'))
 
 
 def testlist_json(request, source_unit, content_type):
@@ -326,17 +266,40 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
 
         return context
 
+    def _report_copy(self, dest_unit, changed, matching):
+        """Say how many tests the copy changed, and how many already matched."""
+        if not changed:
+            messages.info(self.request, _(
+                "Nothing was changed: every test on %(unit)s already had the same reference and tolerance."
+            ) % {"unit": dest_unit.name})
+            return
+        msg = ngettext(
+            "Copied the reference and tolerance to %(count)d test on %(unit)s.",
+            "Copied the references and tolerances to %(count)d tests on %(unit)s.",
+            changed,
+        ) % {"count": changed, "unit": dest_unit.name}
+        if matching:
+            msg += " " + ngettext(
+                "%(count)d test already had them and was left as it was.",
+                "%(count)d tests already had them and were left as they were.",
+                matching,
+            ) % {"count": matching}
+        messages.success(self.request, msg)
+
     def form_valid(self, form):
         stage = self.request.POST.get('stage')
         if stage == '1':
             return self.render_to_response(self.get_context_data(form=form))
         elif stage == '2' and self.request.POST.get('confirm') == 'Confirm':
             try:
-                form.save()
-                messages.success(self.request, _("References and tolerances copied successfully"))
-                return super().form_valid(form)
-            except Exception as e:
-                logger.error("Error copying references and tolerances: %s", str(e))
-                form.add_error(None, _("An error occurred while copying references and tolerances"))
+                changed, matching = form.save(self.request.user)
+            except Exception:
+                logger.exception("Error copying references and tolerances")
+                form.add_error(None, _(
+                    "Something went wrong while copying, so nothing was changed: every test still has the "
+                    "reference and tolerance it had before."
+                ))
                 return self.form_invalid(form)
+            self._report_copy(form.cleaned_data["dest_unit"], changed, matching)
+            return super().form_valid(form)
         return self.render_to_response(self.get_context_data(form=form))
