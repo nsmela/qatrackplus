@@ -190,6 +190,123 @@ If you require a different configuration for some reason, more options and setti
 are described in https://django-auth-adfs.readthedocs.io/en/latest/settings_ref.html
 
 
+.. _auth_existing_accounts:
+
+Moving existing users to Active Directory or ADFS
+-------------------------------------------------
+
+If your users already have QATrack+ accounts, a little preparation before you
+switch Active Directory or ADFS on makes sure each person signs in to the
+account that holds their QC history, instead of getting a new, empty one.
+
+QATrack+ finds a user's account by username. When someone signs in through
+Active Directory, ADFS or Windows integrated authentication, QATrack+ uses the
+account whose username matches the one the directory gives, ignoring letter
+case, so ``JSmith`` from the directory signs in to an existing ``jsmith``
+account. Only differences in letter case are matched: ``admın`` (with a dotless
+ı) or a name with accents does not match ``admin``. If no account matches, a new
+one is created. So any other difference
+gives that person a second account: ``john.smith`` locally and ``jsmith`` in the
+directory, for example, or ``HOSPITAL\jsmith`` or ``jsmith@hospital.org`` from the
+directory. If several accounts differ only in case (``jsmith`` and ``JSMITH``)
+and none matches exactly, QATrack+ can't tell which one is right, so it creates
+a new account as before and writes a warning to the log. A matching account that
+has been deactivated is still the match: that person can't sign in until it is
+activated again, where before a fresh account would have been created for them.
+
+Before you switch over:
+
+#. Find out exactly what username the directory gives. For Active Directory
+   this is the ``sAMAccountName`` (``AD_LU_ACCOUNT_NAME``); for ADFS it is the
+   claim named in ``USERNAME_CLAIM`` (``winaccountname`` above). Sign in once
+   with a test account and check ``auth.log`` in your logs folder to see it,
+   including any domain prefix.
+#. If the directory adds a prefix like ``HOSPITAL\``, strip it with
+   ``AD_CLEAN_USERNAME_STRING`` or ``AD_CLEAN_USERNAME`` (Active Directory) or
+   ``ACCOUNTS_CLEAN_USERNAME`` (ADFS). See :ref:`Active Directory Settings
+   <settings_ad>` and :ref:`ACCOUNTS_CLEAN_USERNAME <accounts_clean_username>`.
+#. Rename any existing account whose username is not the directory username
+   in the admin's user list. Renaming an account keeps all of its history.
+#. With ADFS you can also add ``"CREATE_NEW_USERS": False`` to ``AUTH_ADFS``
+   while you switch over, so that ADFS signs people in only to accounts that
+   already exist and never creates one. Turn it back on (or remove it) once
+   everyone is signed in, if you want new staff to get accounts automatically.
+   With the plain ``django_auth_adfs`` backend, which matches usernames
+   exactly, this setting is the only protection against duplicate accounts.
+
+.. _auth_merge_users:
+
+Merging duplicate accounts
+..........................
+
+If some people already have two accounts, the ``merge_users`` management
+command moves everything one account owns (QC sessions, reviews, service
+events, faults, comments, groups, permissions and so on) to the other. It then
+deactivates the duplicate and renames it to ``<username>.merged-<id>`` (for
+example ``JSmith.merged-42``), so that the directory username it held is free and
+the person's next sign-in finds the kept account. The duplicate is kept, not
+deleted, so nothing is lost if you pick the wrong pair, but the merge itself
+can't be undone with a single command.
+
+.. warning::
+
+    **Back up your database first** (see :ref:`qatrack_backup`), and if you
+    can, try the merge on a copy of your database before running it on your
+    live site.
+
+Start with a dry run, which shows what would happen and changes nothing. The
+account to keep comes first, then the duplicate:
+
+.. code-block:: console
+
+    python manage.py merge_users jsmith JSmith --dry-run
+
+It shows both accounts with their active, staff and superuser flags, how many
+rows would move, the groups and permissions the kept account would gain, and
+the name the duplicate would be renamed to:
+
+.. code-block:: console
+
+    Keep: jsmith (id 7, John Smith, jsmith@hospital.org; active: yes, staff: no, superuser: no)
+    Duplicate: JSmith (id 42, no name, no email; active: yes, staff: no, superuser: no)
+      qa.TestListInstance.created_by: 118 to move
+      service_log.ServiceEvent.user_created_by: 6 to move
+      auth.User_groups.user: 1 to move
+      authtoken.Token.user: 1 not moved. API token not moved; issue a new one for KEEP if it needs one.
+    jsmith would gain groups: Physicists
+    jsmith would gain permissions: qa.can_review
+    The duplicate would be renamed from JSmith to JSmith.merged-42, so its username is free for the kept account.
+    Dry run: nothing was changed.
+
+When it looks right, run it again without ``--dry-run``. It shows the same
+summary and asks you to type ``yes`` before changing anything (``--no-input``
+skips the question). If a username is awkward to type, give the two accounts'
+ids with ``--ids`` instead.
+
+Check the summary before you confirm:
+
+* The kept account gains the duplicate's groups and permissions, so it can do
+  everything either account could.
+* The staff and superuser flags are not copied. If the duplicate is staff or
+  superuser and the kept account is not, the command warns you; set the flags
+  on the kept account by hand if that is what you want. The kept account's
+  username, password, name, email and flags are never changed.
+* The duplicate's API token is not moved, because whoever holds its key would
+  then act as the kept account. It stays with the deactivated duplicate, where
+  it no longer works; issue a new token for the kept account if it needs one.
+* The kept account must be active. If it is not, the command refuses unless
+  you add ``--allow-inactive-keep``.
+
+Where both accounts already have the same thing, such as membership of the
+same group or hours on the same service event, the kept account's one stays and
+the duplicate keeps its own; the counts list these as "left with the
+duplicate".
+
+After the merge, the command reminds you of one more step: if the directory
+gives this person a username that is not the kept account's username in some
+letter case (``john.smith`` for ``jsmith``, say), rename the kept account to the
+directory's username, or their next sign-in creates a new account.
+
 Mapping Active Directory Groups to QATrack+ Groups
 --------------------------------------------------
 
