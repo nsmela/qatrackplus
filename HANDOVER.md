@@ -1,5 +1,7 @@
 # Handover: batch 4 — small UI requests
 
+> **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
+
 Small, independent enhancements. None was found implemented on `develop`. Each is its own commit; drop any that grows.
 
 ## Issues
