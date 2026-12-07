@@ -2237,6 +2237,44 @@ class TestDueDateOverView(TestCase):
         self.assertListEqual(response.context_data["due"][4][2], [self.utc])
 
 
+class TestTestListInstanceMissingAttachment(TestCase):
+    """Pages showing a test's images still load when an image file is gone (#765)"""
+
+    def setUp(self):
+        self.test_list = utils.create_test_list()
+        self.test = utils.create_test(name="test_image", test_type=models.UPLOAD)
+        self.test.display_image = True
+        self.test.save()
+        utils.create_test_list_membership(self.test_list, self.test)
+
+        self.utc = utils.create_unit_test_collection(test_collection=self.test_list)
+        self.tli = utils.create_test_list_instance(unit_test_collection=self.utc)
+        uti = models.UnitTestInfo.objects.get(unit=self.utc.unit, test=self.test)
+        ti = utils.create_test_instance(self.tli, unit_test_info=uti, value=None)
+
+        self.attachment = Attachment(
+            attachment=SimpleUploadedFile("gone.png", b"content"),
+            created_by=self.tli.created_by,
+            testinstance=ti,
+        )
+        self.attachment.save()
+        self.attachment.attachment.storage.delete(self.attachment.attachment.name)
+
+        self.client.login(username="user", password="password")
+
+    def test_view_page(self):
+        response = self.client.get(reverse("view_test_list_instance", kwargs={"pk": self.tli.pk}))
+        assert response.status_code == 200
+        assert b"File missing" in response.content
+        assert self.attachment.attachment.url.encode() not in response.content
+
+    def test_review_page(self):
+        response = self.client.get(reverse("review_test_list_instance", kwargs={"pk": self.tli.pk}))
+        assert response.status_code == 200
+        assert b"File missing" in response.content
+        assert self.attachment.attachment.url.encode() not in response.content
+
+
 class TestReviewStatusContext(TestCase):
 
     def setUp(self):

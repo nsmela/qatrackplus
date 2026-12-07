@@ -24,6 +24,6 @@ def listable_attachment_tags(obj, joiner=" "):
                 (a.attachment.url, img_label, img)
             )
         else:
-            items.append(attachment_link(a, label=label))
+            items.append(attachment_link(a, label=label, check_exists=False))
 
     return joiner.join(items)
