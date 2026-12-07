@@ -3,7 +3,7 @@
 QATrack+ pins ``numpy<2.0`` and that is deliberate - the pin is not what this
 file is about. The problem it addresses is that nothing stops a deprecated name
 being *added*, because the suite does not turn ``DeprecationWarning`` into an
-error (``setup.cfg``), so a removed-in-2.0 alias keeps working silently for as
+error (``pyproject.toml``), so a removed-in-2.0 alias keeps working silently for as
 long as the pin holds and surfaces only on the day someone lifts it.
 
 That is how a version bump turns into a pile of unrelated fixes. Each one of

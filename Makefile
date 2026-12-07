@@ -18,7 +18,7 @@ DATETIME=$(shell date '+%Y-%m-%d_%H-%M-%S')
 # working ones: `make help` presented everything, so it presented those too.
 help:
 	@echo "Tests"
-	@echo "  test              the whole suite, including the GUI/browser tests"
+	@echo "  test              the suite; add args=--run-selenium for the GUI/browser tests"
 	@echo "  test_simple       the suite without the GUI/browser tests"
 	@echo "  cover             the suite with a coverage report"
 	@echo "  cover-qatrack     coverage for the qatrack package only"

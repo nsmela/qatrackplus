@@ -111,12 +111,6 @@ requirements/   # Pinned pip requirements (dev.txt) — see TODO below
 > the `win` + `mssql` extras, not `dev`. Reconciling the file's contents
 > (and likely its name) with that purpose is tracked for a follow-up PR;
 > until then, treat this file as stale for deployment purposes.
->
-> Concretely, it is stale for tooling too: it still pins `flake8`, `isort`,
-> `yapf` and `pep8`, none of which are in the `dev` dependency group any
-> more — ruff replaced all of them (see *Code style* below, and
-> `docs/developer/guide.rst`). Do not take that file as evidence those
-> tools are still in use; they are not.
 
 > **A note for AI agents:** `.po` files under `locale/` are the editable
 > source for translations — the paired `.mo` files are compiled binaries
