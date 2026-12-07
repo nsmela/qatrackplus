@@ -706,6 +706,93 @@ class BuilderDialogChecks(NegativePathsBase):
                 self.assertChanged(before, expected[name])
 
 
+class RefTolDialogChecks(NegativePathsBase):
+    """The Reference & Tolerance dialog posted as drawn: an untouched dialog changes nothing.
+
+    The dialog refuses a post that leaves out the reference or the tolerance, so
+    the page itself must always send both, for every test type.
+    """
+
+    TYPES = (
+        (models.SIMPLE, {}),
+        (models.BOOLEAN, {}),
+        (models.CONSTANT, {'constant_value': 1}),
+        (models.COMPOSITE, {'procedure': 'result = 1'}),
+        (models.STRING, {}),
+        (models.STRING_COMPOSITE, {'procedure': 'result = "a"'}),
+        (models.MULTIPLE_CHOICE, {'choices': 'a,b,c'}),
+        (models.UPLOAD, {'procedure': 'result = 1'}),
+        (models.DATE, {}),
+        (models.DATETIME, {}),
+        (models.WRAPAROUND, {'wrap_low': 0, 'wrap_high': 360}),
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.typed = {}
+        test_list = qa_utils.create_test_list(name='Every type')
+        for order, (test_type, extra) in enumerate(self.TYPES):
+            test = qa_utils.create_test(name='type %s' % test_type, test_type=test_type, **extra)
+            qa_utils.create_test_list_membership(test_list=test_list, test=test, order=order)
+            self.typed[test_type] = test
+        qa_utils.create_unit_test_collection(unit=self.unit, test_collection=test_list)
+
+    def typed_uti(self, test_type):
+        return models.UnitTestInfo.objects.get(unit=self.unit, test=self.typed[test_type])
+
+    def drawn(self, uti):
+        url = reverse('admin:qa_testlist_machine_ref_tol', args=[uti.pk])
+        resp = self.client.get(url)
+        self.assertEqual(resp.status_code, 200)
+        return url, browser_post(soup_of(resp).find('form', id='tl-reftol-form'))
+
+    def give_values(self, test_type):
+        uti = self.typed_uti(test_type)
+        if test_type == models.BOOLEAN:
+            uti.reference = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
+        elif test_type not in models.STRING_TYPES:
+            uti.reference = qa_utils.create_reference(value=2)
+            uti.tolerance = self.tol
+        uti.save()
+        return uti
+
+    def test_an_untouched_dialog_posts_both_fields_and_changes_nothing(self):
+        for test_type, _ in self.TYPES:
+            for with_values in (False, True):
+                with self.subTest(test_type=test_type, with_values=with_values):
+                    uti = self.give_values(test_type) if with_values else self.typed_uti(test_type)
+                    url, data = self.drawn(uti)
+                    self.assertIn('reference_value', data)
+                    self.assertIn('tolerance', data)
+                    before = snapshot()
+                    resp = self.client.post(url, data)
+                    self.assertEqual(resp.status_code, 200, resp.content[:300])
+                    self.assertTrue(resp.json()['ok'])
+                    self.assertUnchanged(before)
+
+    def test_a_comment_only_save_keeps_both_and_records_the_comment(self):
+        uti = self.give_values(models.SIMPLE)
+        url, data = self.drawn(uti)
+        data['comment'] = 'Just a note'
+        resp = self.client.post(url, data)
+        self.assertEqual(resp.status_code, 200)
+        fresh = self.typed_uti(models.SIMPLE)
+        self.assertEqual((fresh.reference_id, fresh.tolerance_id), (uti.reference_id, uti.tolerance_id))
+        change = models.UnitTestInfoChange.objects.get(unit_test_info=uti)
+        self.assertEqual(change.comment, 'Just a note')
+        self.assertFalse(change.reference_changed)
+        self.assertFalse(change.tolerance_changed)
+
+    def test_clearing_both_on_purpose_still_works(self):
+        uti = self.give_values(models.SIMPLE)
+        url, data = self.drawn(uti)
+        data.update({'reference_value': '', 'tolerance': ''})
+        resp = self.client.post(url, data)
+        self.assertEqual(resp.status_code, 200, resp.content[:300])
+        fresh = self.typed_uti(models.SIMPLE)
+        self.assertEqual((fresh.reference_id, fresh.tolerance_id), (None, None))
+
+
 class UnitTestInfoPencilChecks(NegativePathsBase):
     """The Unit Test Info list's "set reference & tolerance" pencil (the builder's dialog, above)."""
 
@@ -822,6 +909,7 @@ ALL_CHECKS = (
     PackChecks,
     SaveAsChecks,
     BuilderDialogChecks,
+    RefTolDialogChecks,
     UnitTestInfoPencilChecks,
     AutoSaveRecoverChecks,
     ListEditableChecks,
