@@ -2078,12 +2078,17 @@ def _int_param(value, default=None, maximum=MAX_DB_INT):
     """``value`` as a whole number from 0 to ``maximum``, or ``default`` if it isn't one.
 
     Only plain digits count: int() would also take "+1", " 1 ", "1_0" and other
-    scripts' digits, none of which the builder ever sends.
+    scripts' digits, none of which the builder ever sends. A number with more
+    digits than ``maximum`` is refused before converting it: int() raises
+    ValueError on more than 4300 digits (Python's limit on int conversion).
     """
     if isinstance(value, int) and not isinstance(value, bool):
         number = value
     elif isinstance(value, str) and value.isascii() and value.isdigit():
-        number = int(value)
+        digits = value.lstrip("0") or "0"
+        if len(digits) > len(str(maximum)):
+            return default
+        number = int(digits)
     else:
         return default
     return number if 0 <= number <= maximum else default

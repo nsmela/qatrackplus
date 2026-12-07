@@ -10,6 +10,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from qatrack.accounts.tests.utils import create_user
+from qatrack.qa import admin as qa_admin
 from qatrack.qa import models
 from qatrack.qa.tests import utils as qa_utils
 
@@ -82,3 +83,41 @@ class TestBuilderMachineDialogIds(TestCase):
         for object_id in MISSING_IDS:
             with self.subTest(object_id=object_id):
                 self.assertEqual(self.client.get(url, {'test_list': object_id}).status_code, 404)
+
+
+class TestIntParam(TestCase):
+    """_int_param: the builder's helper for ids and indexes from a query string."""
+
+    def test_plain_numbers(self):
+        self.assertEqual(qa_admin._int_param('0'), 0)
+        self.assertEqual(qa_admin._int_param('42'), 42)
+        self.assertEqual(qa_admin._int_param(str(qa_admin.MAX_DB_INT)), qa_admin.MAX_DB_INT)
+
+    def test_anything_else_is_the_default(self):
+        for value in ('', ' 1', '+1', '-1', '1_0', '1.0', '١', None, str(qa_admin.MAX_DB_INT + 1)):
+            with self.subTest(value=value):
+                self.assertEqual(qa_admin._int_param(value, 'default'), 'default')
+
+    def test_a_very_long_number_is_the_default_not_an_error(self):
+        # Python refuses to turn more than 4300 digits into an int (a ValueError)
+        for digits in (20, 4300, 4301, 5000, 100000):
+            with self.subTest(digits=digits):
+                self.assertEqual(qa_admin._int_param('9' * digits, 'default'), 'default')
+                self.assertIsNone(qa_admin._id_param('9' * digits, models.Test))
+
+    def test_endpoints_answer_a_very_long_id(self):
+        self.client.force_login(create_user(is_superuser=True, uname='user', pwd='pwd'))
+        long_id = '9' * 5000
+        for name, params in (
+            ('admin:qa_testlist_add_test_row', {'test_id': long_id, 'index': long_id}),
+            ('admin:qa_testlist_add_sublist_card', {'child_id': long_id}),
+            ('admin:qa_testlist_search_sublists', {'current_id': long_id}),
+            ('admin:qa_testlist_assign_machine', {'test_list': long_id}),
+            ('admin:qa_testlist_new_tolerance', {'uti': long_id}),
+            ('admin:qa_testlist_duplicate_test', {'test_id': long_id}),
+            ('admin:qa_testlistcycle_search_lists', {'in_cycle': long_id}),
+            ('admin:qa_testlistcycle_add_row', {'cycle': long_id, 'test_list': long_id}),
+            ('admin:qa_unittestcollection_preview', {'content_type': long_id, 'object_id': long_id}),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(self.client.get(reverse(name), params).status_code, (200, 400, 404))
