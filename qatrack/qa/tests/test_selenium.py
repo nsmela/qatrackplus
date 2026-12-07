@@ -1461,3 +1461,88 @@ class TestStringToleranceChoices(BaseQATests):
 
         assert str(self.abs_tol) in options, options
         assert str(self.mc_tol) not in options, options
+
+
+@pytest.mark.selenium
+class TestDueDateOverviewFilters(BaseQATests):
+    """#713: the Unit filter on "Overview By Due Date" showed no rows for a unit
+    whose name has an accent, a space or an ampersand, or for more than one unit.
+
+    That page filters in the browser. The column filter writes each option's value
+    through JavaScript's escape(), and joins a multiple selection with '`|`', a
+    format made for listable's server-side views, which decode it. In the browser
+    nothing decoded it, so `^(Unit%E9%20%C7)$` was tested against the cell text
+    "Unité Ç" and never matched.
+    """
+
+    UNITS = ["Unité Ç", "Linac 2", "R&D (old)", "St. Mary's", "plain"]
+
+    def setUp(self):
+        with transaction.atomic():
+            super().setUp()
+            overdue = timezone.now() - timezone.timedelta(days=3)
+            for name in self.UNITS:
+                utc = utils.create_unit_test_collection(unit=utils.create_unit(name=name))
+                models.UnitTestCollection.objects.filter(pk=utc.pk).update(due_date=overdue)
+
+    def login(self):
+        super().login()
+        # The tables save their filters in cookies scoped to the page's path, and
+        # the browser is shared by the whole class, so drop the last test's.
+        self.driver.get('%s%s' % (self.live_server_url, reverse("overview_due_dates")))
+        for cookie in self.driver.get_cookies():
+            if cookie['name'].startswith('dt-'):
+                self.driver.delete_cookie(cookie['name'])
+
+    def shown_units(self):
+        return sorted(self.execute_jquery_script(
+            "return $('#table-overdue tbody tr').not(':has(td.dataTables_empty)')"
+            ".map(function () { return $(this).find('td').eq(1).text().trim(); }).get();"
+        ))
+
+    def choose_units(self, names):
+        # What bootstrap-multiselect does when a box is ticked: set the
+        # <option>s' selected state and fire the <select>'s change event.
+        self.execute_jquery_script(
+            "var names = arguments[0];"
+            "var select = $('#table-overdue thead select.select_filter').eq(0);"
+            "select.find('option').each(function () { this.selected = names.indexOf($(this).text()) >= 0; });"
+            "select.trigger('change');",
+            names,
+        )
+
+    def open_overview(self):
+        self.open(reverse("overview_due_dates"))
+        self.wait_for_elements(By.CSS_SELECTOR, '#table-overdue tbody tr', minimum=len(self.UNITS))
+        # the rows come with the page; the filters only exist once the page script has run
+        self.wait_for_elements(By.CSS_SELECTOR, '#table-overdue thead select.select_filter')
+
+    def test_unit_names_with_special_characters_filter(self):
+        self.login()
+        self.open_overview()
+        assert self.shown_units() == sorted(self.UNITS)
+
+        for name in self.UNITS:
+            self.choose_units([name])
+            assert self.shown_units() == [name], name
+
+    def test_several_units_filter(self):
+        self.login()
+        self.open_overview()
+
+        self.choose_units(["Unité Ç", "R&D (old)", "plain"])
+        assert self.shown_units() == sorted(["Unité Ç", "R&D (old)", "plain"])
+
+    def test_the_filter_survives_a_reload(self):
+        self.login()
+        self.open_overview()
+        self.choose_units(["Unité Ç", "St. Mary's"])
+
+        self.driver.refresh()
+        self.wait_for_page_load()
+        self.wait_until(lambda: self.shown_units() == sorted(["Unité Ç", "St. Mary's"]), "the saved filter to apply")
+        ticked = self.execute_jquery_script(
+            "return $('#table-overdue thead select.select_filter').eq(0)"
+            ".find('option:selected').map(function () { return $(this).text(); }).get();"
+        )
+        assert sorted(ticked) == sorted(["Unité Ç", "St. Mary's"])

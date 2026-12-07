@@ -32,7 +32,31 @@ function listableStatic(Listable, moment){
         sCookiePrefix: Listable.cookiePrefix,
         sDom: Listable.DOM,
         sPaginationType: Listable.paginationType
-    }).columnFilter({
+    });
+
+    // django-listable's columnFilter (checked against 0.9.4) gives each <option> an
+    // escape()d value and filters a multiple selection with '^(a`|`b)$'. Listable's
+    // server-side views decode that, but this table filters in the browser, against
+    // the cell text as it is, so a value with an accent, a space or an ampersand, or
+    // two values at once, matched nothing (#713). Make it a pattern of the values.
+    function cellText(value) {
+        // An option's value is also HTML-escaped (by the page template). DataTables
+        // matches a cell's innerHTML, where quotes are literal but & < > are not.
+        return $('<div/>').text($('<textarea/>').html(unescape(value)).val()).html();
+    }
+    var fnFilter = table.fnFilter;
+    table.fnFilter = function (sInput, iColumn, bRegex) {
+        var args = Array.prototype.slice.call(arguments);
+        var selected = bRegex && typeof sInput === 'string' && sInput.match(/^\^\((.*)\)\$$/);
+        if (selected && selected[1] !== '.*') {
+            args[0] = '^(' + selected[1].split('`|`').map(function (value) {
+                return cellText(value).replace(/[\\^$.*+?()[\]{}|\/-]/g, '\\$&');
+            }).join('|') + ')$';
+        }
+        return fnFilter.apply(this, args);
+    };
+
+    table.columnFilter({
         sPlaceHolder: "head:after",
         aoColumns: Listable.columnFilterDefs,
         iFilteringDelay: 250
@@ -47,12 +71,15 @@ function listableStatic(Listable, moment){
                 searcher = searcher.replace('^(', '').replace(')$', '');
                 if (searcher != '.*') {
                     var c = parseInt(i) + 1;
-                    var searchers = searcher.split('|');
+                    // The saved pattern is the one fnFilter builds above: split it
+                    // on its unescaped '|'s and undo the escaping to find each option.
+                    var searchers = (searcher.match(/(\\.|[^\\|])+/g) || []).map(function (s) {
+                        return s.replace(/\\(.)/g, '$1');
+                    });
                     var select = $("thead > tr > th:nth-child(" + c + ") select");
-                    for (var j in searchers) {
-                        var option = $(select).children("option[value='" + searchers[j] + "']");
-                        $(option).attr('selected', 'selected');
-                    }
+                    $(select).children("option").filter(function () {
+                        return searchers.indexOf(cellText(this.value)) >= 0;
+                    }).attr('selected', 'selected');
                 }
             }
         }
