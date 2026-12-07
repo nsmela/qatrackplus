@@ -1098,3 +1098,35 @@ class TestUnitTestInfoAdmin(TestCase):
         # Second change should have the values from after the first change as old values
         self.assertEqual(changes[1].reference.value, self.r_2.value)
         self.assertEqual(changes[1].tolerance, self.tol_2)
+
+    def _delete_url(self, uti):
+        return reverse(
+            'admin:%s_%s_delete' % (qa_models.UnitTestInfo._meta.app_label, qa_models.UnitTestInfo._meta.model_name),
+            args=[uti.id]
+        )
+
+    def test_delete_unused_with_history(self):
+        """An unused UnitTestInfo with reference/tolerance history can be deleted in the admin (#947, #557)"""
+        change = qa_models.UnitTestInfoChange.objects.create(
+            unit_test_info=self.uti_1,
+            reference=self.r_1,
+            reference_changed=True,
+            tolerance=self.tol_1,
+            tolerance_changed=True,
+            changed_by=self.user,
+        )
+        resp = self.client.post(self._delete_url(self.uti_1), {'post': 'yes'})
+        self.assertRedirects(resp, self.url_list, fetch_redirect_response=False)
+        self.assertFalse(qa_models.UnitTestInfo.objects.filter(pk=self.uti_1.pk).exists())
+        self.assertFalse(qa_models.UnitTestInfoChange.objects.filter(pk=change.pk).exists())
+
+    def test_delete_with_results_blocked(self):
+        """A UnitTestInfo with recorded results still can't be deleted in the admin"""
+        utc = qa_utils.create_unit_test_collection(unit=self.u_1)
+        tli = qa_utils.create_test_list_instance(unit_test_collection=utc)
+        qa_utils.create_test_instance(tli, unit_test_info=self.uti_1)
+        resp = self.client.post(self._delete_url(self.uti_1), {'post': 'yes'})
+        # the admin shows the "cannot delete" page listing the protected results instead of deleting
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.context['protected'])
+        self.assertTrue(qa_models.UnitTestInfo.objects.filter(pk=self.uti_1.pk).exists())

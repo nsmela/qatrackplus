@@ -9,6 +9,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.db.models import ProtectedError
 from django.db.utils import IntegrityError
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -748,6 +749,30 @@ class TestUnitTestInfo(TestCase):
         self.utc.active = False
         self.utc.save()
         self.assertEqual(models.UnitTestInfo.objects.inactive().count(), 1)
+
+    def _create_change(self):
+        return models.UnitTestInfoChange.objects.create(
+            unit_test_info=self.uti,
+            reference_changed=True,
+            tolerance_changed=False,
+            comment="changed",
+            changed_by=utils.create_user(),
+        )
+
+    def test_delete_unused_with_change_history(self):
+        """A UnitTestInfo with no results can be deleted even if its reference was changed (#947, #557)"""
+        change = self._create_change()
+        self.uti.delete()
+        self.assertFalse(models.UnitTestInfo.objects.filter(pk=self.uti.pk).exists())
+        self.assertFalse(models.UnitTestInfoChange.objects.filter(pk=change.pk).exists())
+
+    def test_delete_with_results_still_protected(self):
+        """A UnitTestInfo with recorded TestInstances must stay undeletable"""
+        change = self._create_change()
+        utils.create_test_instance(self.tli, unit_test_info=self.uti)
+        self.assertRaises(ProtectedError, self.uti.delete)
+        self.assertTrue(models.UnitTestInfo.objects.filter(pk=self.uti.pk).exists())
+        self.assertTrue(models.UnitTestInfoChange.objects.filter(pk=change.pk).exists())
 
 
 class TestTestListMembership(TestCase):
