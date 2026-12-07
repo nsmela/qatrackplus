@@ -3796,6 +3796,21 @@ class UnitTestCollectionForm(forms.ModelForm):
         if unit:
             return Unit.objects.get(pk=unit)
 
+    def clean(self):
+        cleaned_data = super().clean()
+        # object_id is a plain number field, so nothing else checks that it names a
+        # real test list or cycle; saving one that doesn't failed with a server error
+        # (UnitTestCollection.save reads the object's name).
+        ct, object_id = cleaned_data.get("content_type"), cleaned_data.get("object_id")
+        if ct is not None and object_id is not None and not self.has_error("object_id"):
+            model = ct.model_class()
+            pk = _id_param(object_id, model) if model is not None else None
+            if pk is None or not model.objects.filter(pk=pk).exists():
+                self.add_error("object_id", _(
+                    "There's no test list or test list cycle with this id. Choose one from the list."
+                ))
+        return cleaned_data
+
 
 def _active_unit_choices():
     """Active units for a select, in ``<optgroup>``s by site when any unit has a site."""
