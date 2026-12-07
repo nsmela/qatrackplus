@@ -2,28 +2,52 @@
 
 > **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
 
-Small, independent enhancements. None was found implemented on `develop`. Each is its own commit; drop any that grows.
+Status: **#712, #707 and #820 implemented and independently reviewed; review changes applied. #818 deliberately left out (see below). Ready for a human read-through and a PR to `develop`.**
 
-## Issues
+## What is on this branch
 
-### #712 Wider editors in the test admin
-- Proven: editors are hard-coded to `width: 50%` at `qatrack/admin_media/js/test_admin.js:61` and `qatrack/admin_media/js/admin_description_editor.js:9` and `:41`.
-- Resolve: widen (100% of the field column) and/or make vertically resizable. CSS-only change.
+| Commit | Issue | Change |
+|---|---|---|
+| "Widen the code and description editors in the Test admin" | Fixes #712 | Three hard-coded `width: 50%` become `100%` in `qatrack/admin_media/js/test_admin.js` and `admin_description_editor.js` (Test, Test List and Test List Cycle admin pages). |
+| "Filter the due date reports by due status" | Fixes #820 | A *Due Status* filter on the *Due and Overdue QC* report (Due, Overdue) and the *Next Due Dates for QC* report (Not Due, Due, Overdue): `qatrack/reports/filters.py`, `qatrack/reports/qc/due_dates.py`, docs. |
+| "Add a button to rerun every composite test when performing QC" | Fixes #707 | A refresh button beside *Calculations Complete* on the perform, edit and continue pages (`testlistinstance_form.html`, `qa.js`), shown only when the list has a composite, disabled while calculating. |
 
-### #707 Manually rerun all composite tests in a test list
-- Found: no "recalculate" control in `qatrack/qa/static/qa/js/qa.js` (grep for `recalc` returns nothing); composites recalculate only when an input changes.
-- Resolve: make the existing calculating/calculated status icon clickable to trigger the same full calculation call the input-change handler makes. Reuse that function; do not add a new endpoint.
+## What was proven
 
-### #818 Alternate background colours in forms
-- Found: no striping rule for form rows in the app CSS (only Bootstrap's `.table-striped`).
-- Resolve: one `:nth-child` rule in the site CSS, with an opt-out class, that does not override the pass/tolerance/action status colours. Include before/after screenshots in the PR. Relates to #815 (theming); keep colours as variables if the skin already has them.
+- Tests on this branch: `uv run pytest -m "not selenium" -n 4 qatrack/reports qatrack/qa/tests/test_admin.py qatrack/qa/tests/test_models.py qatrack/qatrack_core` gave 1087 tests, 0 failures, 5 skipped (before #707 was added); `qatrack/qa/tests/test_views.py` passes with #707. Selenium `TestPerformQC` (12 tests) passes. `scripts/check_release_notes.py upstream/develop` passes; `makemigrations --dry-run`: no changes.
+- #712: checked in Chromium at 1600px and 1100px on all three admin pages, before and after: editor width 601 to 1031px and 351 to 531px, no row moved, no horizontal scroll, typing/preview/save work. A reviewer looked at the screenshots.
+- #820: 11 new tests; 7 fail without the change for the right reasons, 4 guard existing behaviour. A reviewer drove the real views: filter form, preview, PDF/CSV/XLSX downloads, saving and loading a report; old saved reports (no `due_status` key) run unchanged. The filter calls the same `due_status()` that colours the due-date badge, in Python, with no extra queries.
+- #707: the new Selenium test changes the procedure in the database so only a rerun can produce the new value; it passes on Firefox (2 of 2) and Chromium (3 of 3) and times out with the click handler disabled. One Chromium run against a dev server: the button is visible, one click sends exactly one `composite` request, no JS errors. For the earlier label-based version a reviewer also showed in a browser that a rerun sends a request identical to an input change, does not re-run upload processing, and keeps skips, comments and statuses; the request path is unchanged in the button version.
 
-### #820 Due and Overdue QC report: filter by due type
-- Proven: `qatrack/reports/filters.py` has no due-status filter (grep for `due_status|due_type` returns nothing).
-- Resolve: add a multiple-choice due-status filter to the Due/Overdue (and Next Due) filtersets and apply it where the report builds its queryset. Due status is computed, not a column, so filter in Python after the queryset or via the existing due-date/window fields. Add a report test.
+## Not verified
 
-### Optional, only if the above go quickly
-- #526 collapse sub-lists on the perform page; #591 "repeat a fault". Both were judged from title and code only: **read the issue bodies first**.
+- #707: the final button version was not re-run by a reviewer on the edit/continue pages or a list with sub-lists (the label version was). The button's look was checked in one screenshot only.
+- #712 below 1100px and with a dark theme.
+- #820: no browser run (select2 behaviour inferred from the rendered HTML); PDFs checked by status and size only; sqlite only.
+- New user-visible strings (#707 button title, #820 "Due Status" and help texts) are marked for translation but have no catalogue entries yet.
+
+## For the reviewer to accept knowingly
+
+- #712 changes width only. The request says "bigger" and links the two width lines; height stays at 5 to 20 lines (it grows with content).
+- #707 uses a separate refresh button rather than making the status label clickable, which is what the issue suggested. Reason: a status label that is secretly a button is not discoverable and is misnamed for screen readers.
+
+## Left out on purpose
+
+### #818 Alternate background colours in forms — do not implement here
+The issue's owner (crcrewso, self-assigned) pushed his own, broader implementation referencing #818 to his fork between 4 and 24 Nov 2026 (final commit 238e678, "Closes #818": shared form partials, perform and review tables striped per test by `qa/js/qastripe.js`, 5% black, darker hover, tests). None of it is on `develop`. A one-rule CSS version was written and reviewed here, then dropped: it would duplicate his work and conflict in `qa.css`. The one idea worth passing to him: a script-free selector that keeps alternation correct after the category filter,
+
+    .qa-table > tbody > tr:nth-child(even of .qa-valuerow:not(.hidden):not([style*="display: none"]))
+
+(plus the adjacent comment and procedure rows), inside `@media screen`.
+
+### #526 and #591
+Not started; read the issue bodies first (they were judged from titles only).
+
+## Found on the way, not fixed here (worth their own issues)
+
+- Report header "Active Only" can read "Either" when the same report object is rendered twice: `filter_queryset` in `qatrack/reports/filters.py` pops `active` from `cleaned_data` and never restores it. A fresh report is correct.
+- The report "View On Site" `?opts=` link keeps only the last value of every multi-select filter (`serialize_forms` on a QueryDict).
+- Test-name links on the perform page (#3c8dbc on white) are 3.67:1, below WCAG AA; belongs with #815 (theming).
 
 ## Ground rules for whoever picks this up
 
