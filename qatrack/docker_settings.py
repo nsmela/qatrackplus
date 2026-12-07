@@ -239,7 +239,10 @@ def apply(g, environ=os.environ):
         env.override(g, name)
     for name in ('NHIST', 'PING_INTERVAL_S'):
         env.override(g, name, int)
-    for name in ('CATEGORY_FIRST_OF_GROUP_ONLY', 'CHOOSE_UNIT_CATEGORY_DROPDOWN', 'REVIEW_DIFF_COL', 'REVIEW_BULK'):
+    for name in (
+        'CATEGORY_FIRST_OF_GROUP_ONLY', 'CHOOSE_UNIT_CATEGORY_DROPDOWN', 'REVIEW_DIFF_COL', 'REVIEW_BULK',
+        'QC_ADMIN_CLASSIC',
+    ):
         env.override(g, name, parse_bool)
     for name in ('ICON_SETTINGS', 'TEST_STATUS_DISPLAY', 'TEST_STATUS_DISPLAY_SHORT'):
         env.override(g, name, parse_json)

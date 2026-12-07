@@ -667,6 +667,11 @@ REVIEW_DIFF_COL = False
 # Enable bulk review on Unreviewed pages
 REVIEW_BULK = True
 
+# Show the QC admin pages (Admin > QC) as they looked before the 4.0.x redesign:
+# Django's standard forms and lists instead of the card layout and the Test List
+# builder. Validation is the same either way; only the pages' look changes.
+QC_ADMIN_CLASSIC = False
+
 # default display settings for test statuses
 TEST_STATUS_DISPLAY = {
     'fail': "Fail",

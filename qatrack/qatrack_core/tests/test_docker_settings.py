@@ -127,6 +127,12 @@ class TestParsing(DockerSettingsTestCase):
         for value in ('0', 'false', 'No', 'OFF'):
             self.assertIs(self.apply(DEBUG=value)['DEBUG'], False, value)
 
+    def test_qc_admin_classic(self):
+        # unset leaves settings.py's default (False) alone
+        self.assertNotIn('QC_ADMIN_CLASSIC', self.apply())
+        self.assertIs(self.apply(QC_ADMIN_CLASSIC='true')['QC_ADMIN_CLASSIC'], True)
+        self.assertIs(self.apply(QC_ADMIN_CLASSIC='false')['QC_ADMIN_CLASSIC'], False)
+
     def test_invalid_value_names_the_variable(self):
         cases = {'DEBUG': 'maybe', 'EMAIL_PORT': 'smtp', 'ADMINS': '[not json', 'POSTGRES_PORT': 'x'}
         for name, value in cases.items():
