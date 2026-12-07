@@ -11,6 +11,7 @@ browser submits the form), so they exercise the stock widgets classic mode draws
 """
 
 import json
+from unittest import mock
 
 from bs4 import BeautifulSoup
 from django.contrib import admin
@@ -583,26 +584,72 @@ class TestClassicActionPages(ClassicData, TestCase):
         self.uti.refresh_from_db()
         self.assertEqual(self.uti.reference.value, 100)
 
+    def copy_data(self):
+        return {
+            'source_unit': self.unit.pk,
+            'content_type': 'testlist',
+            'source_testlist': self.test_list.pk,
+            'dest_unit': self.unit_2.pk,
+        }
+
+    def copy_page_data(self, response):
+        """What the classic Copy page's form posts as drawn (without a button)."""
+        soup = BeautifulSoup(response.content.decode(), 'html.parser')
+        form = soup.find('input', {'name': 'stage'}).find_parent('form')
+        form['id'] = 'copy-form'
+        return form_data(type('R', (), {'content': str(soup).encode()})(), 'copy-form')
+
     def test_copy_references(self):
         url = reverse('admin:qa_copy_refs_and_tols')
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'admin/qa/classic/unittestinfo/copy_refs_tols.html')
         self.assertEqual(card_templates(response), [])
-        data = {
-            'source_unit': self.unit.pk,
-            'content_type': 'testlist',
-            'source_testlist': self.test_list.pk,
-            'dest_unit': self.unit_2.pk,
-        }
-        response = self.client.post(url, dict(data, stage='1'))
+        response = self.client.post(url, dict(self.copy_data(), stage='1'))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'value="Confirm"')
-        response = self.client.post(url, dict(data, stage='2', confirm='Confirm'))
+        # the confirmation lists what will change: the test, then 100 and the tolerance from Linac One
+        soup = BeautifulSoup(response.content.decode(), 'html.parser')
+        rows = [[td.get_text(strip=True) for td in tr.find_all('td')] for tr in soup.select('#copy-preview tbody tr')]
+        self.assertIn(['Output', '--', '--', '100', str(self.tolerance)], rows)
+        # only the Confirm button posts confirm; Cancel is a link back to the list
+        self.assertContains(response, '<button type="submit" name="confirm" value="Confirm"')
+        self.assertContains(response, 'href="%s"' % admin_url(models.UnitTestInfo, 'changelist'))
+        self.assertNotContains(response, 'name="cancel"')
+        data = self.copy_page_data(response)
+        self.assertNotIn('confirm', data)
+        response = self.client.post(url, dict(data, confirm='Confirm'))
         self.assertEqual(response.status_code, 302)
         dest = models.UnitTestInfo.objects.get(unit=self.unit_2, test=self.test)
         self.assertEqual(dest.tolerance, self.tolerance)
         self.assertEqual(dest.reference.value, 100)
+        # and the classic history page shows the copy, before -> after
+        response = self.client.get(admin_url(models.UnitTestInfo, 'change', dest.pk))
+        self.assertTemplateUsed(response, 'admin/qa/classic/unittestinfo/history.html')
+        soup = BeautifulSoup(response.content.decode(), 'html.parser')
+        cells = [td.get_text(' ', strip=True) for td in soup.select('#change-history tbody td')]
+        self.assertIn('-- → 100', cells)
+        self.assertIn('-- → %s' % self.tolerance, cells)
+        self.assertIn('Copied from Linac One (Morning QC)', cells)
+
+    def test_copy_failure_shows_the_error(self):
+        url = reverse('admin:qa_copy_refs_and_tols')
+        with mock.patch('qatrack.qa.forms.admin.CopyReferencesAndTolerancesForm.save', side_effect=RuntimeError):
+            response = self.client.post(url, dict(self.copy_data(), stage='2', confirm='Confirm'))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'admin/qa/classic/unittestinfo/copy_refs_tols.html')
+        self.assertContains(response, 'nothing was changed')
+        dest = models.UnitTestInfo.objects.get(unit=self.unit_2, test=self.test)
+        self.assertIsNone(dest.reference)
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+
+    def test_set_multiple_history(self):
+        self.set_multiple(post='yes', tolerance='', reference='105', comment='Bulk')
+        response = self.client.get(admin_url(models.UnitTestInfo, 'change', self.uti.pk))
+        soup = BeautifulSoup(response.content.decode(), 'html.parser')
+        cells = [td.get_text(' ', strip=True) for td in soup.select('#change-history tbody td')]
+        self.assertIn('100 → 105', cells)
+        self.assertIn(str(self.tolerance), cells)  # unchanged: shown on its own
+        self.assertIn('Bulk', cells)
 
     def test_test_pack_export_and_import(self):
         export_url = reverse('admin:qa_export_testpack')
@@ -1017,6 +1064,44 @@ class TestClassicAdminValues(ClassicData, TestCase):
                 js = [str(p) for p in model_admin.media._js if not str(p).startswith('admin/')]
                 self.assertEqual(js, self.CLASSIC_JS[model])
 
+    CLASSIC_CSS = {
+        models.Test: ['qatrack_core/css/admin.css', 'select2/css/select2.css'],
+        models.UnitTestInfo: ['qatrack_core/css/admin.css', 'select2/css/select2.css'],
+        models.Frequency: ['cal-heatmap/css/cal-heatmap.css'],
+        models.TestInstanceStatus: ['colorpicker/css/bootstrap-colorpicker.min.css', 'qatrack_core/css/admin.css'],
+    }
+
+    def test_media_css(self):
+        for model, model_admin in qc_admins():
+            with self.subTest(admin=type(model_admin).__name__):
+                css = [str(p) for p in model_admin.media._css.get('all', []) if not str(p).startswith('admin/')]
+                self.assertEqual(css, self.CLASSIC_CSS.get(model, []))
+
+    def test_inlines(self):
+        """Blank rows and row forms of the classic pages' inlines."""
+        expected = {
+            qa_admin.TestListMembershipInline: (5, qa_admin.TestListMembershipForm),
+            qa_admin.SublistInline: (1, qa_admin.SublistForm),
+            qa_admin.TestListAttachmentInline: (3, None),
+            qa_admin.TestListCycleMembershipInline: (3, None),
+        }
+        for inline_cls, (extra, form) in expected.items():
+            with self.subTest(inline=inline_cls.__name__):
+                parent = (
+                    models.TestListCycle if inline_cls is qa_admin.TestListCycleMembershipInline else models.TestList
+                )
+                inline = inline_cls(parent, admin.site)
+                self.assertEqual(inline.get_extra(self.request), extra)
+                formset = inline.get_formset(self.request)
+                self.assertEqual(formset.extra, extra)
+                if form is not None:
+                    self.assertTrue(issubclass(formset.form, form))
+        cycle_form = (
+            qa_admin.TestListCycleMembershipInline(models.TestListCycle, admin.site).get_formset(self.request).form
+        )
+        self.assertFalse(issubclass(cycle_form, qa_admin.TestListCycleMembershipForm))
+        self.assertEqual(type(cycle_form.base_fields['test_list'].widget.widget).__name__, 'DynamicRawIDWidget')
+
     def test_list_columns(self):
         for model, model_admin in qc_admins():
             with self.subTest(admin=type(model_admin).__name__):
@@ -1153,3 +1238,46 @@ class TestClassicPermissionsAndExtraPages(ClassicData, TestCase):
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(card_templates(response), [])
                     self.assertContains(response, 'name="_popup"')
+
+
+class TestCopyCancel(ClassicData, TestCase):
+    """Cancel on Copy References & Tolerances never copies, in either mode, even when it
+    is posted with confirm=Confirm (as the old classic page's Cancel button was)."""
+
+    def setUp(self):
+        self.make_data()
+        self.client.force_login(self.user)
+
+    def test_cancel_copies_nothing(self):
+        url = reverse('admin:qa_copy_refs_and_tols')
+        data = {
+            'source_unit': None,
+            'content_type': 'testlist',
+            'stage': '2',
+            'confirm': 'Confirm',
+            'cancel': 'Cancel',
+        }
+        for classic in (False, True):
+            with self.subTest(classic=classic), self.settings(QC_ADMIN_CLASSIC=classic):
+                data.update(source_unit=self.unit.pk, source_testlist=self.test_list.pk, dest_unit=self.unit_2.pk)
+                response = self.client.post(url, data)
+                self.assertRedirects(
+                    response, admin_url(models.UnitTestInfo, 'changelist'), fetch_redirect_response=False
+                )
+                dest = models.UnitTestInfo.objects.get(unit=self.unit_2, test=self.test)
+                self.assertIsNone(dest.reference)
+                self.assertIsNone(dest.tolerance)
+                self.assertFalse(models.UnitTestInfoChange.objects.exists())
+
+    def test_confirm_still_copies_in_card_mode(self):
+        data = {
+            'source_unit': self.unit.pk,
+            'content_type': 'testlist',
+            'source_testlist': self.test_list.pk,
+            'dest_unit': self.unit_2.pk,
+            'stage': '2',
+            'confirm': 'Confirm',
+        }
+        response = self.client.post(reverse('admin:qa_copy_refs_and_tols'), data)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(models.UnitTestInfo.objects.get(unit=self.unit_2, test=self.test).reference.value, 100)
