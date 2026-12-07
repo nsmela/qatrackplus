@@ -301,9 +301,20 @@ class PackChecks(NegativePathsBase):
     def test_import_with_nothing_selected_changes_nothing(self):
         pack = self.export()
         before = snapshot()
-        resp = self.client.post(reverse('admin:qa_import_testpack'), self.import_data(pack, testlists='[]'))
-        self.assertEqual(resp.status_code, 302)
-        self.assertUnchanged(before)
+        blank = {'testlists': '', 'testlistcycles': '', 'tests': ''}
+        for extra in (
+            {'testlists': '[]'},
+            # left blank (the page's script never ran) or missing: nothing chosen, not "all"
+            blank,
+            {'testlists': None, 'testlistcycles': None, 'tests': None},
+            dict(blank, testlists='not json'),
+            dict(blank, testlists='5'),
+            dict(blank, testlists='{}'),
+        ):
+            with self.subTest(**{k: str(v) for k, v in extra.items()}):
+                resp = self.client.post(reverse('admin:qa_import_testpack'), self.import_data(pack, **extra))
+                self.assertEqual(resp.status_code, 302)
+                self.assertUnchanged(before)
 
     def test_cancel_is_a_link(self):
         soup = soup_of(self.client.get(reverse('admin:qa_import_testpack')))

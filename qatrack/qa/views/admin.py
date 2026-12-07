@@ -186,24 +186,26 @@ class ImportTestPack(PermissionRequiredMixin, FormView):
             return next_
         return reverse("admin:qa_import_testpack")
 
+    @staticmethod
+    def _selected_keys(value):
+        """The keys a selection field holds: None for "all" (import every one), else a list.
+
+        The page's script fills these in when a file is read ("all", or a JSON list of
+        the rows chosen). Anything else (left blank, or not a list) selects nothing:
+        reading it as "all" imported the whole pack from a post that chose nothing.
+        """
+        if value == "all":
+            return None
+        try:
+            keys = json.loads(value)
+        except ValueError:
+            return []
+        return keys if isinstance(keys, list) else []
+
     def form_valid(self, form):
-        tls = form.cleaned_data['testlists']
-        try:
-            tls = json.loads(tls) if tls != "all" else None
-        except ValueError:
-            tls = None
-
-        cycles = form.cleaned_data['testlistcycles']
-        try:
-            cycles = json.loads(cycles) if cycles != "all" else None
-        except ValueError:
-            cycles = None
-
-        extra_tests = form.cleaned_data['tests']
-        try:
-            extra_tests = json.loads(extra_tests) if extra_tests != "all" else None
-        except ValueError:
-            extra_tests = None
+        tls = self._selected_keys(form.cleaned_data['testlists'])
+        cycles = self._selected_keys(form.cleaned_data['testlistcycles'])
+        extra_tests = self._selected_keys(form.cleaned_data['tests'])
 
         testpack = form.cleaned_data['testpack_data']
         try:
