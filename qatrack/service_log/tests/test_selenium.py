@@ -1,4 +1,6 @@
 
+import tempfile
+
 import pytest
 from django.contrib.auth.models import Permission
 from django.urls import reverse
@@ -113,6 +115,61 @@ class TestServiceEventForm(BaseQATests):
         se.refresh_from_db()
         assert se.problem_description == "Updated problem"
 
+    def test_browsing_twice_keeps_the_first_attachments(self):
+        """#668: a second Browse for attachments dropped the files picked the first time.
 
+        A browser replaces a file input's selection each time files are picked, so
+        only the last pick was listed and uploaded. The picks are made with script
+        rather than WebDriver's send_keys, because some drivers add to a multiple
+        file input instead of replacing its selection, which would hide the bug.
+        A pick can be removed with its x, and picking a file again does not add it twice.
+        """
 
+        se = sl_utils.create_service_event(unit_service_area=self.usa)
 
+        with tempfile.TemporaryDirectory() as media_root, self.settings(MEDIA_ROOT=media_root):
+            self.login()
+            self.open(reverse('sl_edit', kwargs={'pk': se.pk}))
+            self.wait_for_ajax()
+            # wait_for_ajax can return before require.js has run sl_serviceevent.js
+            self.wait_until(
+                lambda: self.driver.execute_script(
+                    "var ev = window.jQuery && jQuery._data(document.getElementById('id_se_attachments'), 'events');"
+                    "return !!(ev && ev.change);"
+                ),
+                "sl_serviceevent.js to bind the attachment input's change handler",
+            )
+
+            # a fixed lastModified makes a file picked again the same file
+            pick = """
+                var dt = new DataTransfer();
+                arguments[0].forEach(function(name){ dt.items.add(new File([name], name, {lastModified: 1})); });
+                var input = document.getElementById('id_se_attachments');
+                input.files = dt.files;
+                input.dispatchEvent(new Event('change', {bubbles: true}));
+            """
+
+            def listed():
+                cells = self.driver.find_elements(By.CSS_SELECTOR, "#se-attachment-names td:first-child")
+                return [c.text.strip() for c in cells]
+
+            self.driver.execute_script(pick, ["TESTRUNNER_first.txt"])
+            self.driver.execute_script(pick, ["TESTRUNNER_second.txt", "TESTRUNNER_third.txt"])
+            assert listed() == ["TESTRUNNER_first.txt", "TESTRUNNER_second.txt", "TESTRUNNER_third.txt"]
+
+            self.click_by_css_selector("#se-attachment-names .attach-pick-remove[data-index='1']")
+            self.driver.execute_script(pick, ["TESTRUNNER_first.txt"])
+
+            expected = ["TESTRUNNER_first.txt", "TESTRUNNER_third.txt"]
+            assert listed() == expected
+
+            self.click("save-se")
+            self.wait.until(
+                lambda d: d.current_url.rstrip('/').endswith('/servicelog'),
+                "the browser to be redirected to /servicelog after a successful save",
+            )
+            self.wait_until(
+                lambda: se.attachment_set.count() == len(expected),
+                "the attachments to be saved",
+            )
+            assert sorted(se.attachment_set.values_list("label", flat=True)) == expected

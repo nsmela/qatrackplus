@@ -61,3 +61,38 @@ function apply_data_colour($elem) {
 		$elem.css('color', colour);
 	}
 }
+
+/**
+ * Makes an attachment file input keep every pick. A browser replaces a file input's selection each time files
+ * are picked, so collect the picks, skipping a file already picked, and list them in $names with an x to remove
+ * one before saving (#668).
+ *
+ * @param $input the file input
+ * @param $names the table footer listing the picked files
+ */
+function keepAttachmentPicks($input, $names) {
+    var picked = new DataTransfer();
+    function render() {
+        $input[0].files = picked.files;
+        $names.html($.map(picked.files, function(f, i) {
+            return '<tr><td><i class="fa fa-paperclip fa-fw" aria-hidden="true"></i>' + $('<span>').text(f.name).html() + '</td>' +
+                '<td align="center"><a href="#" class="attach-pick-remove" data-index="' + i + '" title="Remove">&times;</a></td></tr>';
+        }).join(""));
+    }
+    $input.on("change", function() {
+        $.each(this.files, function(i, f) {
+            var already = $.grep(picked.files, function(p) {
+                return p.name === f.name && p.size === f.size && p.lastModified === f.lastModified;
+            }).length > 0;
+            if (!already) {
+                picked.items.add(f);
+            }
+        });
+        render();
+    });
+    $names.on("click", ".attach-pick-remove", function(e) {
+        e.preventDefault();
+        picked.items.remove($(this).data("index"));
+        render();
+    });
+}

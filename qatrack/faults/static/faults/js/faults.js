@@ -307,12 +307,7 @@ require(['jquery', 'lodash', 'moment', 'flatpickr', 'select2', 'comments', 'sl_u
                 $attach_delete_ids = $('#id_fault-attachments_delete_ids'),
                 $attach_names = $('#attachment-names');
 
-            $attachInput.on("change", function(){
-                var fnames = _.map(this.files, function(f){
-                    return '<tr><td><i class="fa fa-paperclip fa-fw" aria-hidden="true"></i>' + f.name + '</td></tr>';
-                }).join("");
-                $attach_names.html(fnames);
-            });
+            keepAttachmentPicks($attachInput, $attach_names);
 
             $attach_deletes.change(function() {
                 var deletes = [];

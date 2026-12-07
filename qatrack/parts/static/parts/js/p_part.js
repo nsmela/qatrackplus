@@ -137,12 +137,7 @@ require(['jquery', 'lodash', 'moment', 'autosize', 'select2', 'sl_utils', 'input
             }
         });
 
-        $attachInput.on("change", function(){
-            var fnames = _.map(this.files, function(f){
-                return '<tr><td><i class="fa fa-paperclip fa-fw" aria-hidden="true"></i>' + f.name + '</td></tr>';
-            }).join("");
-            $attach_names.html(fnames);
-        });
+        keepAttachmentPicks($attachInput, $attach_names);
 
         $attach_deletes.change(function() {
             var deletes = [];
