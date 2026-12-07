@@ -36,9 +36,14 @@ SET_MULTIPLE = 'set_multiple_references_and_tolerances'
 
 
 def snapshot():
-    """Every row of every QC table and of the admin log, to compare before and after a request."""
+    """Every row of every QC table and of the admin log, to compare before and after a request.
+
+    include_auto_created: the many-to-many tables Django makes for a field (such as
+    UnitTestCollection.visible_to and AutoReviewRuleSet.rules) are QC data too.
+    """
     tables = {}
-    for model in list(apps.get_app_config('qa').get_models()) + [LogEntry]:
+    models_ = list(apps.get_app_config('qa').get_models(include_auto_created=True)) + [LogEntry]
+    for model in models_:
         tables[model._meta.label] = list(model._default_manager.order_by('pk').values())
     return tables
 
@@ -77,6 +82,18 @@ class NegativePathsBase:
 
     def assertChanged(self, before, label):
         self.assertNotEqual(before[label], snapshot()[label], '%s was expected to change' % label)
+
+
+class SnapshotChecks(NegativePathsBase):
+    """snapshot() itself: it sees the many-to-many tables as well as the models' own."""
+
+    def test_many_to_many_rows_are_in_the_snapshot(self):
+        before = snapshot()
+        self.utc.visible_to.clear()
+        self.assertChanged(before, 'qa.UnitTestCollection_visible_to')
+        before = snapshot()
+        self.objects[models.AutoReviewRuleSet].rules.clear()
+        self.assertChanged(before, 'qa.AutoReviewRuleSet_rules')
 
 
 class SetMultipleChecks(NegativePathsBase):
@@ -682,7 +699,7 @@ class ListEditableChecks(NegativePathsBase):
         for label, url, rows, _ in self.cases():
             with self.subTest(model=label):
                 before = snapshot()
-                for extra in ({}, {'_save': None}, {'index': '0'}, {'action': ''}):
+                for extra in ({}, {'index': '0'}, {'action': ''}):
                     data = {k: v for k, v in dict(self.formset(rows), **extra).items() if v is not None}
                     self.assertIn(self.client.post(url, data).status_code, (200, 302))
                     self.client.get(url, dict(data, _save='Save'))
@@ -706,6 +723,7 @@ class ListEditableChecks(NegativePathsBase):
 
 
 ALL_CHECKS = (
+    SnapshotChecks,
     SetMultipleChecks,
     CopyPermissionChecks,
     DeleteChecks,
