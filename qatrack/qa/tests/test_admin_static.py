@@ -2,7 +2,15 @@
 
 These catch two kinds of mistake when tidying up ``qatrack/admin_media``:
 deleting a JS/CSS file that a QA admin ``Media`` class still loads, and
-leaving a template pointing at the retired Test List drag-and-drop script.
+loading one of the two scripts kept only for classic mode anywhere else.
+
+``test_admin.js`` (the Test page's show/hide-by-type script) and
+``m2m_drag_admin_testlist.js`` (the Test List page's drag ordering) were
+retired when the card pages replaced them, and came back with
+settings.QC_ADMIN_CLASSIC, which keeps the old pages for sites that want them.
+They target Django's stock form markup, so they must only load on those
+classic pages: from ``TestAdmin.classic_media`` and
+``TestListAdmin.classic_media`` and nowhere else.
 """
 
 import os
@@ -10,11 +18,16 @@ import os
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.staticfiles import finders
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 import qatrack.qa.admin  # noqa: F401  (registers the QA admins)
+from qatrack.qa import models
 
-RETIRED_SCRIPT = 'm2m_drag_admin_testlist.js'
+# script -> the one admin whose classic-mode Media loads it
+CLASSIC_ONLY_SCRIPTS = {
+    'test_admin.js': models.Test,
+    'm2m_drag_admin_testlist.js': models.TestList,
+}
 
 
 def _media_paths(media):
@@ -52,25 +65,49 @@ class TestQAAdminStaticFiles(SimpleTestCase):
         self.assertGreater(checked, 0, 'No QA admin Media files were found to check')
         self.assertEqual(missing, [])
 
-    def test_retired_testlist_drag_script_not_referenced(self):
-        """No template or Python module still loads the old Test List drag-and-drop script."""
+    @override_settings(QC_ADMIN_CLASSIC=True)
+    def test_classic_admin_media_files_exist(self):
+        """The same, for the Media classic mode loads (settings.QC_ADMIN_CLASSIC)."""
+        self.test_qa_admin_media_files_exist()
+
+    def test_classic_only_scripts_exist(self):
+        for script in CLASSIC_ONLY_SCRIPTS:
+            self.assertIsNotNone(finders.find('js/%s' % script), script)
+
+    def test_classic_only_scripts_load_from_classic_media_only(self):
+        """Card mode loads neither script; classic mode loads each on its own page only."""
+        for classic in (False, True):
+            with self.settings(QC_ADMIN_CLASSIC=classic):
+                for name, media in _qa_admin_media():
+                    paths = _media_paths(media)
+                    for script, model in CLASSIC_ONLY_SCRIPTS.items():
+                        wanted = classic and name == type(admin.site._registry[model]).__name__
+                        with self.subTest(classic=classic, admin=name, script=script):
+                            self.assertEqual('js/%s' % script in paths, wanted)
+
+    def test_classic_only_scripts_not_referenced_elsewhere(self):
+        """Outside the tests and the scripts themselves, only qatrack/qa/admin.py names them
+        (its classic_media); no template or other module loads them."""
         root = settings.PROJECT_ROOT
         # qatrack/static is gitignored collectstatic output and may hold a stale copy
         collected = os.path.join(root, 'static')
-        skip_dirs = {'__pycache__', 'node_modules'}
+        allowed = {os.path.join('qa', 'admin.py')} | {
+            os.path.join('admin_media', 'js', script) for script in CLASSIC_ONLY_SCRIPTS
+        }
+        skip_dirs = {'__pycache__', 'node_modules', 'tests'}
         offenders = []
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = [
                 d for d in dirnames if d not in skip_dirs and os.path.join(dirpath, d) != collected
             ]
             for filename in filenames:
-                if not filename.endswith(('.html', '.py', '.js')) or filename == os.path.basename(__file__):
+                if not filename.endswith(('.html', '.py', '.js', '.txt')):
                     continue
                 full = os.path.join(dirpath, filename)
+                rel = os.path.relpath(full, root)
+                if rel in allowed:
+                    continue
                 with open(full, encoding='utf-8', errors='ignore') as f:
-                    if RETIRED_SCRIPT in f.read():
-                        offenders.append(os.path.relpath(full, root))
+                    text = f.read()
+                offenders.extend('%s: %s' % (rel, script) for script in CLASSIC_ONLY_SCRIPTS if script in text)
         self.assertEqual(offenders, [])
-
-    def test_retired_testlist_drag_script_removed(self):
-        self.assertIsNone(finders.find('js/%s' % RETIRED_SCRIPT))

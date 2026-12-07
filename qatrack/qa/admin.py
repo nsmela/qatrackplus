@@ -206,9 +206,16 @@ class CategoryAdmin(QCAdminDesignMixin, DjangoMpttAdmin):
     # One Details card, parent first (admin/qa/category/change_form.html adds Used In).
     fields = ("parent", "name", "slug", "description")
     qc_wide_fields = ("parent",)
-    # django-mptt-admin's tree and grid lists, with the QC title row on top.
-    change_tree_template = "admin/qa/category/change_list.html"
-    change_list_template = "admin/qa/category/grid_view.html"
+    # django-mptt-admin's tree and grid lists, with the QC title row on top
+    # (classic mode: django-mptt-admin's own pages, as before).
+    cards_change_tree_template = "admin/qa/category/change_list.html"
+    cards_change_list_template = "admin/qa/category/grid_view.html"
+    classic_change_tree_template = "django_mptt_admin/change_list.html"
+    classic_change_list_template = "django_mptt_admin/grid_view.html"
+    # as before: the model's field order (parent last)
+    classic_fieldsets = [(None, {"fields": ("name", "slug", "description", "parent")})]
+
+    change_tree_template = QCModeValue()
 
     @admin.display(description=_l("Description"))
     def get_description(self, obj):
@@ -751,9 +758,22 @@ def unit_test_info_tolerance_html(uti):
 class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     """Admin interface for UnitTestInfo model"""
 
-    change_list_template = "admin/qa/unittestinfo/change_list.html"
+    cards_change_list_template = "admin/qa/unittestinfo/change_list.html"
+    classic_change_list_template = "admin/qa/classic/unittestinfo/change_list.html"
     form = UnitTestInfoForm
     actions = ["set_multiple_references_and_tolerances"]
+
+    # Classic mode: the page as before (the plain reference, the tolerance in the
+    # first fieldset, no Set column; see get_list_display).
+    classic_fieldsets = (
+        (None, {'fields': ('unit', 'test', 'reference', 'tolerance')}),
+        (_l('Reference Value'), {
+            'fields': ('test_type', 'reference_value', 'reference_set_by', 'reference_set', 'comment'),
+        }),
+        (_l('History'), {'fields': ('history',)}),
+    )
+    classic_list_display = [test_name, "unit", test_type, "reference", "tolerance"]
+    classic_readonly_fields = ("reference", "test", "unit", "history")
 
     # admin/qa/unittestinfo/change_form.html draws these as three cards: Details (a
     # read-only description list of what's set now), Reference & Tolerance (the
@@ -858,7 +878,8 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
 
     def get_list_display(self, request):
         list_display = list(super().get_list_display(request))
-        if self.has_change_permission(request):
+        # (the dialog belongs to the card design: not in classic mode)
+        if self.has_change_permission(request) and not qc_admin_classic():
             list_display.append("set_ref_tol")
         return list_display
 
@@ -911,7 +932,9 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
             })
             after_ref, after_tol = change.reference, change.tolerance
 
-        t = loader.get_template("admin/qa/unittestinfo/history.html")
+        t = loader.get_template(qc_template(
+            "admin/qa/unittestinfo/history.html", "admin/qa/classic/unittestinfo/history.html",
+        ))
         return t.render({'history': history})
 
     def save_model(self, request, test_info, form, change):
@@ -1019,7 +1042,10 @@ class UnitTestInfoAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
             'kind': kind,
             'test_errors': test_errors,
         }
-        return TemplateResponse(request, 'admin/qa/unittestinfo/set_multiple_refs_and_tols.html', context)
+        return TemplateResponse(request, qc_template(
+            'admin/qa/unittestinfo/set_multiple_refs_and_tols.html',
+            'admin/qa/classic/unittestinfo/set_multiple_refs_and_tols.html',
+        ), context)
 
     class Media:
         js = (
@@ -1564,6 +1590,10 @@ class TestListMembershipInline(DynamicRawIDMixin, admin.TabularInline):
         # duplicates are reported by TestListAdminForm.clean instead
         formset.check_unique = False
         return formset
+
+    def get_extra(self, request, obj=None, **kwargs):
+        # classic mode: five blank rows to type test ids into, as before
+        return 5 if qc_admin_classic() else super().get_extra(request, obj, **kwargs)
 
 
 class SublistInline(DynamicRawIDMixin, admin.TabularInline):
@@ -2592,10 +2622,17 @@ class TestListAttachmentInline(get_attachment_inline("testlist")):
     # one spare blank row; admin's "Add another" adds more when it's used
     extra = 1
 
+    def get_extra(self, request, obj=None, **kwargs):
+        # classic mode: Django's three blank rows, as before
+        return 3 if qc_admin_classic() else super().get_extra(request, obj, **kwargs)
+
 
 class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
 
-    change_form_template = "admin/qa/testlist/change_form.html"
+    cards_change_form_template = "admin/qa/testlist/change_form.html"
+    # (card mode's list is qatrack/qa/templates/admin/qa/testlist/change_list.html)
+    classic_change_form_template = "admin/qa/classic/testlist/change_form.html"
+    classic_change_list_template = "admin/qa/classic/testlist/change_list.html"
 
     def view_on_site(self, obj):
         if obj and obj.pk:
@@ -2630,12 +2667,20 @@ class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserM
         CategoryTestListFilter,
     ]
 
+    # Classic mode: the list as before.
+    classic_list_display = ("name", "id", "slug", "parent_of", "child_of", "modified", "modified_by")
+    classic_list_display_links = None  # the first column, Django's default
+    classic_list_filter = [ActiveTestListFilter, SiteTestListFilter, UnitTestListFilter, FrequencyTestListFilter]
+
     form = TestListAdminForm
     inlines = [TestListMembershipInline, SublistInline, TestListAttachmentInline]
     # The builder has its own "Save As…" dialog in the title row, so Django's
     # "Save as new" submit button is turned off. A POST with "_saveasnew" still
-    # creates a copy (Django handles that regardless of this flag).
-    save_as = False
+    # creates a copy (Django handles that regardless of this flag). Classic mode has
+    # no such dialog, so it has Django's button back.
+    cards_save_as = False
+    classic_save_as = True
+    save_as = QCModeValue()
 
     fieldsets = [
         (
@@ -2652,21 +2697,34 @@ class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserM
         ),
     ]
 
-    class Media:
-        css = {
+    cards_media = forms.Media(
+        css={
             "all": (
                 "fontawsome/css/font-awesome.min.css",
             ),
-        }
+        },
         # The Test List Builder styling and JS is inlined via testlist_assets.html
         # so it loads under DEBUG=False without a collectstatic step.
-        js = (
+        js=(
             "admin/js/jquery.init.js",
             'jquery/js/jquery.min.js',
             "js/jquery-ui.init.js",
             "js/jquery-ui.min.js",
             "htmx/js/htmx.min.js",
-        )
+        ),
+    )
+    # Classic mode: the old page's scripts. m2m_drag_admin_testlist.js gathers the
+    # Tests and Sublists inlines into one table you reorder by dragging; the builder
+    # replaced it in card mode, and it was restored for this page only.
+    classic_media = forms.Media(js=(
+        "admin/js/jquery.init.js",
+        'jquery/js/jquery.min.js',
+        "js/jquery-ui.init.js",
+        "js/jquery-ui.min.js",
+        "js/m2m_drag_admin_testlist.js",
+        "js/admin_description_editor.js",
+        "ace/ace.js",
+    ))
 
     @staticmethod
     def _is_save_as_new(request):
@@ -2850,7 +2908,26 @@ class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserM
                 queryset=models.UnitTestCollection.objects.select_related("frequency", "unit"),
             ),
         )
+        if qc_admin_classic():
+            # for the classic list's Parent Of / Child Of columns
+            qs = qs.prefetch_related("sublist_set__parent", "children__child")
         return qs
+
+    def parent_of(self, obj):
+        """Classic list: links to this list's sublists."""
+        title = _("Click to view child test list")
+        return format_html_join(", ", '<a href="{}" title="{}" target="_blank">{}</a>', (
+            (reverse("admin:qa_testlist_change", args=(sl.child.pk,)), title, sl.child.name)
+            for sl in obj.children.all()
+        ))
+
+    def child_of(self, obj):
+        """Classic list: links to the lists this one is a sublist of."""
+        title = _("Click to view parent test list")
+        return format_html_join(", ", '<a href="{}" title="{}" target="_blank">{}</a>', (
+            (reverse("admin:qa_testlist_change", args=(sl.parent.pk,)), title, sl.parent.name)
+            for sl in obj.sublist_set.all()
+        ))
 
     @admin.display(description=_l("ID"), ordering="id")
     def col_id(self, obj):
@@ -3045,6 +3122,9 @@ class TestForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if qc_admin_classic():
+            # the plain type list and checkboxes of the classic page
+            return
         if "type" in self.fields:
             labels = dict(models.TEST_TYPE_CHOICES)
             self.fields["type"].choices = [
@@ -3236,23 +3316,46 @@ class TestAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserMixin
         ),
     ]
 
-    class Media:
-        # The change form's styling and JS are inlined via admin/qa/test/test_assets.html
-        # (like the Test List builder), so they load under DEBUG=False without a
-        # collectstatic step. ace is the calculation procedure's code editor; the page
-        # falls back to a plain textarea if it isn't loaded.
-        js = (
+    # The change form's styling and JS are inlined via admin/qa/test/test_assets.html
+    # (like the Test List builder), so they load under DEBUG=False without a
+    # collectstatic step. ace is the calculation procedure's code editor; the page
+    # falls back to a plain textarea if it isn't loaded.
+    cards_media = forms.Media(
+        js=(
             'admin/js/jquery.init.js',
             'jquery/js/jquery.min.js',
             "ace/ace.js",
             "htmx/js/htmx.min.js",
-        )
-        css = {
+        ),
+        css={
             'all': (
                 "qatrack_core/css/admin.css",
                 "fontawsome/css/font-awesome.min.css",
             ),
-        }
+        },
+    )
+    # Classic mode: the old page's scripts. test_admin.js shows only the settings that
+    # apply to the chosen type (on Django's .field-<name> rows) and sets up the code
+    # editor and Number format list; the card page does this itself, so the script was
+    # restored for this page only. TestForm.clean still clears settings left from
+    # another type, whichever page saved it.
+    classic_media = forms.Media(
+        js=(
+            'admin/js/jquery.init.js',
+            'jquery/js/jquery.min.js',
+            "js/test_admin.js",
+            "js/admin_description_editor.js",
+            "ace/ace.js",
+            "select2/js/select2.js",
+        ),
+        css={
+            'all': (
+                "qatrack_core/css/admin.css",
+                "select2/css/select2.css",
+            ),
+        },
+    )
+    classic_change_form_template = "admin/qa/classic/test/change_form.html"
 
     def get_urls(self):
         custom_urls = [
@@ -3747,11 +3850,16 @@ class UnitTestCollectionAdmin(IdForeignKeysMixin, QCAdminDesignMixin, BaseQATrac
     list_display = ['name', site_name, unit_name, freq_name, assigned_to_name, 'get_content_type', "active"]
     list_filter = [SiteFilter, UnitFilter, FrequencyFilter, AssignedToFilter, ActiveFilter]
     search_fields = ['name', "unit__name", "frequency__name"]
-    change_form_template = "admin/qa/unittestcollection/change_form.html"
-    change_list_template = "admin/qa/unittestcollection/change_list.html"
+    cards_change_form_template = "admin/qa/unittestcollection/change_form.html"
+    cards_change_list_template = "admin/qa/unittestcollection/change_list.html"
+    # Classic mode: the old page (genericdropdown's object picker) with the plain form.
+    classic_change_form_template = "admin/treenav/menuitem/change_form.html"
     list_editable = ["active"]
     save_as = True
-    form = UnitTestCollectionAdminForm
+    cards_form = UnitTestCollectionAdminForm
+    classic_form = UnitTestCollectionForm
+    form = QCModeValue()
+    classic_fieldsets = None  # every field, as before
 
     # The cards of admin/qa/unittestcollection/change_form.html. "What" (the test
     # list or cycle) is drawn by the page's own picker card; the others by the
@@ -3764,18 +3872,25 @@ class UnitTestCollectionAdmin(IdForeignKeysMixin, QCAdminDesignMixin, BaseQATrac
 
     qc_fieldset_icons = {_l("Where & When"): "fa-calendar", _l("Who"): "fa-users"}
 
-    class Media:
-        # The page's styles and JS are inlined (admin/qa/unittestcollection/utc_assets.html)
-        # so they load under DEBUG=False without a collectstatic step.
-        js = (
-            "htmx/js/htmx.min.js",
-        )
+    # The page's styles and JS are inlined (admin/qa/unittestcollection/utc_assets.html)
+    # so they load under DEBUG=False without a collectstatic step.
+    cards_media = forms.Media(js=(
+        "htmx/js/htmx.min.js",
+    ))
+    classic_media = forms.Media(js=(
+        'jquery/js/jquery.min.js',
+        "js/jquery-ui.init.js",
+        "js/jquery-ui.min.js",
+        "js/select2.min.js",
+    ))
 
     def get_queryset(self, *args, **kwargs):
         qs = super().get_queryset(*args, **kwargs)
         return qs.select_related("unit", "unit__site", "frequency", "assigned_to", "content_type")
 
     def get_list_display(self, request):
+        if qc_admin_classic():
+            return super().get_list_display(request)
         # Frequency and Assigned To are drawn as small tags. list_display keeps the
         # plain columns (their ordering and empty values) at the same positions.
         tags = {freq_name: utc_frequency_tag, assigned_to_name: utc_assigned_to_tag}
@@ -3901,6 +4016,22 @@ class TestListCycleMembershipInline(IdForeignKeysMixin, admin.TabularInline):
     # rows are added one at a time with the card's search picker
     extra = 0
 
+    # Classic mode: Django's table, as before: the test list as an id box with
+    # dynamic_raw_id's lookup, the order as a number, three blank rows.
+    def get_formset(self, request, obj=None, **kwargs):
+        if qc_admin_classic():
+            kwargs.setdefault("form", forms.ModelForm)
+        return super().get_formset(request, obj, **kwargs)
+
+    def get_extra(self, request, obj=None, **kwargs):
+        return 3 if qc_admin_classic() else super().get_extra(request, obj, **kwargs)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if qc_admin_classic() and db_field.name == "test_list":
+            kwargs["widget"] = DynamicRawIDWidget(db_field.remote_field, self.admin_site)
+            kwargs["help_text"] = ""
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
 
 #: How many test list names the Test List Cycles list shows before "and N more"
 CYCLE_SUMMARY_LIST_COUNT = 3
@@ -3997,22 +4128,37 @@ class TestListCycleAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachment
         "slug",
     )
     list_display = ["name", "day_count", "test_lists_summary", "assignment_count"]
+    classic_list_display = ["name", "all_lists"]
 
-    class Media:
-        # The page's own styles and JS are inlined via testlistcycle_assets.html (like
-        # the Test List builder), so they load under DEBUG=False without a collectstatic
-        # step. jQuery UI drags the day rows; ace is the description and JavaScript
-        # editor (admin_description_editor.js); htmx runs the Add Test List search.
-        js = (
-            'admin/js/jquery.init.js',
-            'jquery/js/jquery.min.js',
-            "js/jquery-ui.init.js",
-            "js/jquery-ui.min.js",
-            "js/collapsed_stacked_inlines.js",
-            "js/admin_description_editor.js",
-            "ace/ace.js",
-            "htmx/js/htmx.min.js",
-        )
+    # The page's own styles and JS are inlined via testlistcycle_assets.html (like
+    # the Test List builder), so they load under DEBUG=False without a collectstatic
+    # step. jQuery UI drags the day rows; ace is the description and JavaScript
+    # editor (admin_description_editor.js); htmx runs the Add Test List search.
+    cards_media = forms.Media(js=(
+        'admin/js/jquery.init.js',
+        'jquery/js/jquery.min.js',
+        "js/jquery-ui.init.js",
+        "js/jquery-ui.min.js",
+        "js/collapsed_stacked_inlines.js",
+        "js/admin_description_editor.js",
+        "ace/ace.js",
+        "htmx/js/htmx.min.js",
+    ))
+    # Classic mode: the old page's scripts (m2m_drag_admin.js drags the inline's rows).
+    classic_media = forms.Media(js=(
+        'admin/js/jquery.init.js',
+        'jquery/js/jquery.min.js',
+        "js/jquery-ui.init.js",
+        "js/jquery-ui.min.js",
+        "js/collapsed_stacked_inlines.js",
+        "js/m2m_drag_admin.js",
+        "js/admin_description_editor.js",
+        "ace/ace.js",
+    ))
+
+    def all_lists(self, obj):
+        """Classic list: the cycle's test lists, numbered from 0 as before."""
+        return ', '.join("%s: %s" % x for x in enumerate(m.test_list.name for m in obj.testlistcyclemembership_set.all()))
 
     @admin.display(description=_l("Days"), ordering="qcy_day_count")
     def day_count(self, obj):
@@ -4042,7 +4188,8 @@ class TestListCycleAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachment
         ).prefetch_related(Prefetch("testlistcyclemembership_set", queryset=memberships))
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
-        for inline_admin_formset in context.get("inline_admin_formsets", []):
+        # (the day rows card isn't on the classic page)
+        for inline_admin_formset in [] if qc_admin_classic() else context.get("inline_admin_formsets", []):
             if inline_admin_formset.opts.model is models.TestListCycleMembership:
                 rows = _cycle_rows(inline_admin_formset.formset)
                 context.update({
@@ -4389,23 +4536,31 @@ class FrequencyAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
         "window_end",
     )
 
-    class Media:
-        js = (
-            'admin/js/jquery.init.js',
-            'jquery/js/jquery.min.js',
-            "js/jquery-ui.min.js",
-            "moment/js/moment.min.js",
-            "moment/js/moment-timezone-with-data.min.js",
-            "rrule/js/rrule-tz.min.js",
-            "d3/js/d3-3.5.6.min.js",
-            "cal-heatmap/js/cal-heatmap.min.js",
-            "js/frequency_admin.js",
-            # The "Next due dates" list refreshes over htmx (admin/qa/frequency/frequency_assets.html).
-            "htmx/js/htmx.min.js",
-        )
-        css = {
-            'all': ["cal-heatmap/css/cal-heatmap.css"],
-        }
+    # Classic mode: the old page, a single fieldset with the sample occurrences
+    # calendar under it (admin/qa/classic/frequency/change_form.html).
+    classic_change_form_template = "admin/qa/classic/frequency/change_form.html"
+    classic_fieldsets = [(None, {"fields": ("name", "slug", "window_start", "window_end", "recurrences")})]
+
+    FREQUENCY_JS = (
+        'admin/js/jquery.init.js',
+        'jquery/js/jquery.min.js',
+        "js/jquery-ui.min.js",
+        "moment/js/moment.min.js",
+        "moment/js/moment-timezone-with-data.min.js",
+        "rrule/js/rrule-tz.min.js",
+        "d3/js/d3-3.5.6.min.js",
+        "cal-heatmap/js/cal-heatmap.min.js",
+        "js/frequency_admin.js",
+    )
+    FREQUENCY_CSS = {
+        'all': ["cal-heatmap/css/cal-heatmap.css"],
+    }
+    cards_media = forms.Media(
+        # The "Next due dates" list refreshes over htmx (admin/qa/frequency/frequency_assets.html).
+        js=FREQUENCY_JS + ("htmx/js/htmx.min.js",),
+        css=FREQUENCY_CSS,
+    )
+    classic_media = forms.Media(js=FREQUENCY_JS, css=FREQUENCY_CSS)
 
     def get_urls(self):
         custom_urls = [
@@ -4525,10 +4680,23 @@ class StatusAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
             ),
         }
 
+    # Classic mode: the page as before (every field in one fieldset, a colour swatch).
+    classic_fieldsets = None
+    classic_readonly_fields = ()
+    classic_list_display = ('name', 'is_default', 'requires_review', 'valid', 'colour_swatch')
+
     @admin.display(description=_l("Label"))
     def get_colour(self, obj):
         """The status as it's labelled across QATrack+: its name, bordered in its colour."""
         return qc_status_label(obj.name, obj.colour)
+
+    @admin.display(description=_l("Color"))
+    def colour_swatch(self, obj):
+        """Classic list: a square of the status colour."""
+        colour = obj.colour if obj.colour and models.color_re.match(obj.colour) else "transparent"
+        return format_html(
+            '<div style="display: inline-block; width: 20px; height:20px; background-color: {};"></div>', colour,
+        )
 
     @admin.display(description=_l("Label Preview"))
     def label_preview(self, obj):
@@ -4612,6 +4780,13 @@ class TestListInstanceAdmin(QCAdminDesignMixin, SaveInlineAttachmentUserMixin, B
         TLI_COMMENTS: "fa-commenting-o",
     }
     qc_wide_fields = ("comments_display",)
+
+    # Classic mode: the pages as before (Django's form of the editable fields).
+    classic_list_display = ["__str__", utc_unit_name, "test_list", "work_completed", "created_by"]
+    classic_list_display_links = None  # the first column, Django's default
+    classic_fieldsets = None
+    classic_readonly_fields = ()
+    classic_delete_confirmation_template = "admin/qa/classic/testlistinstance/delete_confirmation.html"
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
@@ -4715,6 +4890,14 @@ class TestInstanceAdmin(QCAdminDesignMixin, SaveInlineAttachmentUserMixin, BaseQ
         TI_CONTEXT: "fa-sitemap",
         TI_STORED: "fa-database",
     }
+
+    # Classic mode: the pages as before (Django's form of the editable fields).
+    classic_list_display = [
+        "__str__", "test_list_instance", "test_name", "unit_name", "test_list_name", "work_completed", "created_by",
+    ]
+    classic_list_display_links = None  # the first column, Django's default
+    classic_fieldsets = None
+    classic_readonly_fields = ()
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
@@ -4964,7 +5147,15 @@ class ToleranceAdmin(QCAdminDesignMixin, BasicSaveUserAdmin):
 
     # The old Media script (js/tolerance_admin.js) hid bool_warning_only by Django's
     # .form-row markup, which the cards don't have: tolerance_assets.html does it now,
-    # along with showing only the card that fits the chosen type.
+    # along with showing only the card that fits the chosen type. Classic mode is the
+    # old page: Django's form, with that script.
+    classic_fieldsets = None
+    classic_readonly_fields = ()
+    classic_media = forms.Media(js=(
+        "admin/js/jquery.init.js",
+        'jquery/js/jquery.min.js',
+        "js/tolerance_admin.js",
+    ))
 
     LIMIT_FIELDS = (models.ACT_LOW, models.TOL_LOW, models.TOL_HIGH, models.ACT_HIGH)
 
@@ -5090,6 +5281,7 @@ def status_label_data():
 
 class AutoReviewAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     list_display = ("__str__", "pass_fail", "status", "status_label")
+    classic_list_display = ("__str__", "pass_fail", "status")
     list_editable = ["pass_fail", "status"]
 
     def get_queryset(self, request):
@@ -5133,15 +5325,9 @@ class AutoReviewRuleCheckboxes(forms.CheckboxSelectMultiple):
         return context
 
 
-class AutoReviewRuleSetAdminForm(forms.ModelForm):
-
-    # Same field as the model's (required, the same rules), drawn as a checkbox list.
-    rules = forms.ModelMultipleChoiceField(
-        queryset=models.AutoReviewRule.objects.select_related("status").order_by("status__name", "pk"),
-        widget=AutoReviewRuleCheckboxes,
-        label=models.AutoReviewRuleSet._meta.get_field("rules").verbose_name,
-        help_text=models.AutoReviewRuleSet._meta.get_field("rules").help_text,
-    )
+class ClassicAutoReviewRuleSetAdminForm(forms.ModelForm):
+    """The rule set form; classic mode shows it as is (the rules in Django's two-list
+    picker, AutoReviewRuleSetAdmin.filter_horizontal)."""
 
     class Meta:
         model = models.AutoReviewRuleSet
@@ -5158,10 +5344,35 @@ class AutoReviewRuleSetAdminForm(forms.ModelForm):
         return is_default
 
 
+class AutoReviewRuleSetAdminForm(ClassicAutoReviewRuleSetAdminForm):
+
+    # Same field as the model's (required, the same rules), drawn as a checkbox list.
+    rules = forms.ModelMultipleChoiceField(
+        queryset=models.AutoReviewRule.objects.select_related("status").order_by("status__name", "pk"),
+        widget=AutoReviewRuleCheckboxes,
+        label=models.AutoReviewRuleSet._meta.get_field("rules").verbose_name,
+        help_text=models.AutoReviewRuleSet._meta.get_field("rules").help_text,
+    )
+
+
 class AutoReviewRuleSetAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     list_display = ("__str__", "is_default", 'get_rules_display')
 
-    form = AutoReviewRuleSetAdminForm
+    cards_form = AutoReviewRuleSetAdminForm
+    # Classic mode: the page as before (one fieldset, the rules in a two-list picker,
+    # plain text in the list). filter_horizontal only applies to classic_form: the
+    # card form declares its own rules field.
+    classic_form = ClassicAutoReviewRuleSetAdminForm
+    form = QCModeValue()
+    filter_horizontal = ("rules",)
+    classic_fieldsets = None
+    classic_list_display = ("__str__", "is_default", "rules_text")
+
+    @admin.display(description=_l("Rules"))
+    def rules_text(self, obj):
+        """Classic list: the rules as text, one per line."""
+        rules = sorted(obj.rules.all(), key=lambda r: r.pass_fail)
+        return format_html_join(mark_safe("<br>"), "{}", ((str(rule),) for rule in rules))
 
     fieldsets = (
         (None, {
@@ -5247,6 +5458,12 @@ class AutoSaveAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
 
     @admin.display(description=_l("Recover"))
     def recover(self, obj):
+        if qc_admin_classic():
+            # the plain link of the classic list (same address as the button)
+            return format_html(
+                '<a href="{}" title="{}">{}</a>',
+                self.recover_url(obj), _("Click to continue this auto saved session"), _("Recover"),
+            )
         # A small button-style link (styled in admin/qa/autosave/change_list.html).
         return format_html(
             '<a href="{}" class="qcas-recover-btn" title="{}"><i class="fa fa-undo" aria-hidden="true"></i> {}</a>',

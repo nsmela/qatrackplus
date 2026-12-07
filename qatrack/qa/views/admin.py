@@ -18,6 +18,7 @@ from formtools.preview import FormPreview
 from qatrack.qa import models
 from qatrack.qa.forms.admin import CopyReferencesAndTolerancesForm
 from qatrack.qa.testpack import add_testpack, create_testpack
+from qatrack.qa.utils import qc_template
 
 logger = logging.getLogger('qatrack')
 
@@ -159,6 +160,10 @@ class ExportTestPack(PermissionRequiredMixin, FormView):
     form_class = ExportTestPackForm
     template_name = "admin/qa/testpack/export.html"
 
+    def get_template_names(self):
+        # settings.QC_ADMIN_CLASSIC: the page as it was before the QC admin redesign
+        return [qc_template(self.template_name, "admin/qa/classic/testpack/export.html")]
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         # the admin's page context (header links, nav sidebar), as on its own pages
@@ -219,6 +224,10 @@ class ImportTestPack(PermissionRequiredMixin, FormView):
     permission_required = 'qa.change_testlist'
     form_class = ImportTestPackForm
     template_name = "admin/qa/testpack/import.html"
+
+    def get_template_names(self):
+        # settings.QC_ADMIN_CLASSIC: the page as it was before the QC admin redesign
+        return [qc_template(self.template_name, "admin/qa/classic/testpack/import.html")]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -287,6 +296,10 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
     permission_required = 'qa.change_unittestinfo'
     form_class = CopyReferencesAndTolerancesForm
     success_url = reverse_lazy('admin:qa_unittestinfo_changelist')
+
+    def get_template_names(self):
+        # settings.QC_ADMIN_CLASSIC: the page as it was before the QC admin redesign
+        return [qc_template(self.template_name, "admin/qa/classic/unittestinfo/copy_refs_tols.html")]
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
