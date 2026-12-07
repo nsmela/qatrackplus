@@ -8,6 +8,19 @@ from django.conf import settings
 from django.db.transaction import atomic
 
 
+def qc_admin_classic():
+    """True when settings.QC_ADMIN_CLASSIC asks for the QC admin pages as they were
+    before the redesign. Read on every request (not at import), so the setting can be
+    changed in local_settings.py, or with override_settings in tests."""
+    return bool(getattr(settings, "QC_ADMIN_CLASSIC", False))
+
+
+def qc_template(cards, classic):
+    """The template a QC admin page renders: ``classic`` in classic mode, else ``cards``
+    (see qatrack.qa.admin.QCAdminDesignMixin)."""
+    return classic if qc_admin_classic() else cards
+
+
 class SetEncoder(json.JSONEncoder):
     """Allow handling of sets as lists"""
 

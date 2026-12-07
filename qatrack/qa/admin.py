@@ -49,7 +49,7 @@ from qatrack.attachments.admin import (
     get_attachment_inline,
 )
 from qatrack.qa import models
-from qatrack.qa.utils import format_qc_value
+from qatrack.qa.utils import format_qc_value, qc_admin_classic, qc_template
 from qatrack.qa.views import admin as admin_views
 from qatrack.qatrack_core import scheduling
 from qatrack.qatrack_core.admin import (
@@ -63,6 +63,26 @@ from qatrack.units.models import Site, Unit
 admin.site.disable_action("delete_selected")
 
 
+# A classic_* value left at this: the admin's usual value is used in both modes.
+QC_SAME_IN_BOTH = object()
+
+
+class QCModeValue:
+    """A QC admin attribute with one value per mode: the admin's ``cards_<name>``, or in
+    classic mode its ``classic_<name>`` (unless that is QC_SAME_IN_BOTH). Read on the
+    class rather than an admin instance, it is the card value, like a plain attribute."""
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, obj, owner=None):
+        cards = getattr(obj if obj is not None else owner, "cards_%s" % self.name)
+        if obj is None or not qc_admin_classic():
+            return cards
+        classic = getattr(obj, "classic_%s" % self.name)
+        return cards if classic is QC_SAME_IN_BOTH else classic
+
+
 class QCAdminDesignMixin:
     """Shared look for the QC admin pages (admin/qa/change_form.html and change_list.html).
 
@@ -70,16 +90,102 @@ class QCAdminDesignMixin:
     makes every list filter start collapsed (admin/qa/shared/filter.html) and carries
     the optional card settings read by qatrack/qa/templatetags/qc_admin.py:
     qc_fieldset_icons, qc_wide_fields and qc_inline_icons.
+
+    Classic mode (settings.QC_ADMIN_CLASSIC) shows the pages as they were before the
+    redesign. Django tries ``change_form_template`` (and its siblings) before its
+    admin/qa/<model>/ and admin/qa/ lookups, so in classic mode each of them names an
+    explicit ``classic_*`` template (Django's own page, unless the admin had a page of
+    its own before), which keeps both card overrides out of the way. In card mode they
+    return ``cards_*``: None (Django's lookup, finding the card templates) unless the
+    admin names one. Admins whose old Media, list columns, fieldsets etc. differ give
+    them as ``classic_media``, ``classic_list_display`` and so on; anything left as
+    QC_SAME_IN_BOTH is the same in both modes. An admin whose ``save_as`` or ``form``
+    differs declares it as a QCModeValue with ``cards_``/``classic_`` values. Only the
+    look changes: the validation and permission checks are the same in both modes
+    (a classic form is the card form's base class, or the same form).
     """
 
     qc_fieldset_icons = {}
     qc_wide_fields = ()
     qc_inline_icons = {}
 
+    cards_change_form_template = None
+    cards_change_list_template = None
+    cards_delete_confirmation_template = None
+    cards_object_history_template = None
+    classic_change_form_template = "admin/change_form.html"
+    classic_change_list_template = "admin/change_list.html"
+    classic_delete_confirmation_template = "admin/delete_confirmation.html"
+    classic_object_history_template = "admin/object_history.html"
+
+    # forms.Media added to the admin's own for each mode. An admin whose Media is the
+    # same in both modes keeps its usual ``class Media`` and leaves both as None.
+    cards_media = None
+    classic_media = None
+
+    classic_list_display = QC_SAME_IN_BOTH
+    classic_list_display_links = QC_SAME_IN_BOTH
+    classic_list_filter = QC_SAME_IN_BOTH
+    classic_fieldsets = QC_SAME_IN_BOTH
+    classic_readonly_fields = QC_SAME_IN_BOTH
+
+    def _qc_classic(self, name):
+        """``classic_<name>`` in classic mode, else QC_SAME_IN_BOTH."""
+        return getattr(self, "classic_%s" % name) if qc_admin_classic() else QC_SAME_IN_BOTH
+
+    change_form_template = QCModeValue()
+    change_list_template = QCModeValue()
+    delete_confirmation_template = QCModeValue()
+    object_history_template = QCModeValue()
+
+    @property
+    def media(self):
+        # The admin's own ``class Media`` (if any) is added on top of this by Django's
+        # MediaDefiningClass, so admins with a Media per mode use cards_/classic_media.
+        base = super().media
+        extra = self.classic_media if qc_admin_classic() else self.cards_media
+        return base if extra is None else base + extra
+
+    def get_list_display(self, request):
+        classic = self._qc_classic("list_display")
+        return super().get_list_display(request) if classic is QC_SAME_IN_BOTH else classic
+
+    def get_list_display_links(self, request, list_display):
+        classic = self._qc_classic("list_display_links")
+        if classic is QC_SAME_IN_BOTH:
+            return super().get_list_display_links(request, list_display)
+        if classic is None:
+            # Django's default: the first column links to the change page
+            return list(list_display)[:1]
+        return classic
+
+    def get_list_filter(self, request):
+        classic = self._qc_classic("list_filter")
+        return super().get_list_filter(request) if classic is QC_SAME_IN_BOTH else classic
+
+    def get_fieldsets(self, request, obj=None):
+        classic = self._qc_classic("fieldsets")
+        if classic is QC_SAME_IN_BOTH:
+            return super().get_fieldsets(request, obj)
+        if classic is None:
+            # Django's default: one unnamed fieldset with every field
+            return [(None, {"fields": self.get_fields(request, obj)})]
+        return classic
+
+    def get_readonly_fields(self, request, obj=None):
+        classic = self._qc_classic("readonly_fields")
+        return super().get_readonly_fields(request, obj) if classic is QC_SAME_IN_BOTH else classic
+
     def get_changelist_instance(self, request):
         cl = super().get_changelist_instance(request)
+        classic = qc_admin_classic()
         for spec in cl.filter_specs:
-            if spec.template == "admin/filter.html":
+            if classic:
+                # Django's own filter, as before (the Test Lists page's filters name the
+                # collapsed one themselves)
+                if spec.template == "admin/qa/shared/filter.html":
+                    spec.template = "admin/filter.html"
+            elif spec.template == "admin/filter.html":
                 spec.template = "admin/qa/shared/filter.html"
         return cl
 
