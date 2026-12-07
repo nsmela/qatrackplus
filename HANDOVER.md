@@ -1,5 +1,7 @@
 # Handover: batch 3 — Docker docs and deploy settings
 
+> **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
+
 Mostly documentation and example-config edits. `develop` already moved on part of this; read the current files first.
 
 ## Issues
