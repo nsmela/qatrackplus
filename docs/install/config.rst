@@ -822,7 +822,33 @@ Both designs save the same information and check it the same way, so you can
 switch back and forth at any time; the change takes effect as soon as
 QATrack+ is restarted. The features that only exist in the newer pages are
 simply not there in classic mode - see :ref:`qa_admin_classic`. On Docker, set
-`QC_ADMIN_CLASSIC=true` in ``deploy/docker/.env``.
+`QC_ADMIN_CLASSIC=true` in ``deploy/docker/.env``. The setting takes `True` or
+`False`; a text value such as `"false"` is read as a yes or no (not as "set"),
+and anything else is reported as error ``qatrack.E005`` by ``manage.py check``
+(and ``migrate``) rather than quietly picking one design.
+
+.. important::
+
+    **Run** ``python manage.py collectstatic`` **after turning the setting on**
+    (on Docker, rebuild and restart as for any update). Two of the classic
+    pages' scripts are only used in classic mode. Without them the Test page
+    shows every setting whatever the test type, and the Test List page can't
+    reorder its tests by dragging. Nothing warns you that they're missing.
+
+The classic pages are close to the old ones, but not identical. On purpose:
+
+* the **Set references and tolerances for selected tests** action works (and
+  says why when it can't save);
+* a test's reference and tolerance history shows each change as
+  *before → after*;
+* an auto save's data is shown read-only, so it can't be damaged by editing it;
+* the Export and Import Test Pack pages have the admin's navigation sidebar;
+* the Copy References & Tolerances and Export/Import Test Pack links are only
+  shown to users who can use them;
+* the Set References & Tolerances list has the usual action checkboxes, and a
+  test list cycle's list shows its test lists in cycle order;
+* a user who can only view references or test list assignments can open those
+  pages (the old pages failed with a server error).
 
 REVIEW_DIFF_COL
 ...............
