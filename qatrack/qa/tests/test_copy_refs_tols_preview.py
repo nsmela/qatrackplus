@@ -153,6 +153,53 @@ class CopyPreviewTests:
             {'Output': COPY_MATCH, 'Flatness': COPY_MATCH, 'Symmetry': COPY_NO_SOURCE},
         )
 
+    # -- the confirmation can't change the selection that was previewed
+
+    def assert_nothing_copied(self):
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+        self.dest_output.refresh_from_db()
+        self.assertIsNone(self.dest_output.reference)
+        self.assertIsNone(self.dest_output.tolerance)
+
+    def test_confirmation_shows_the_selection_read_only(self):
+        soup = BeautifulSoup(self.preview().content.decode(), 'html.parser')
+        form = soup.find('button', attrs={'name': 'stage', 'value': '2'}).find_parent('form')
+        # nothing to edit (so nothing to change, or to submit with Enter), only hidden fields
+        self.assertEqual(form.find_all(['select', 'textarea']), [])
+        self.assertEqual({i.get('type') for i in form.find_all('input')}, {'hidden'})
+        self.assertIsNotNone(form.find('button', attrs={'name': 'stage', 'value': '0'}))
+
+    def test_change_selection_goes_back_without_copying(self):
+        data = dict(self.confirm_data(self.preview()), stage='0')
+        resp = self.client.post(self.url, data)
+        self.assertEqual(resp.status_code, 200)
+        soup = BeautifulSoup(resp.content.decode(), 'html.parser')
+        # back on the form (stage 1), with the previewed selection still chosen
+        for name, value in self.data.items():
+            select = soup.find('select', attrs={'name': name})
+            self.assertEqual(select.find('option', selected=True)['value'], str(value), name)
+        self.assertIsNone(soup.find('button', attrs={'name': 'stage', 'value': '2'}))
+        self.assertIsNotNone(soup.find(attrs={'name': 'stage', 'value': '1'}))
+        self.assert_nothing_copied()
+
+    def test_cancel_copies_nothing(self):
+        resp = self.client.post(self.url, dict(self.confirm_data(self.preview()), cancel='Cancel'))
+        self.assertRedirects(resp, reverse('admin:qa_unittestinfo_changelist'), fetch_redirect_response=False)
+        self.assert_nothing_copied()
+
+    def test_no_or_a_wrong_confirm_copies_nothing(self):
+        data = self.confirm_data(self.preview())
+        for confirm in (None, '', 'confirm', 'Yes'):
+            with self.subTest(confirm=confirm):
+                post = dict(data)
+                if confirm is None:
+                    del post['confirm']
+                else:
+                    post['confirm'] = confirm
+                resp = self.client.post(self.url, post)
+                self.assertEqual(resp.status_code, 200)
+                self.assert_nothing_copied()
+
 
 class TestCopyPreviewCards(CopyPreviewTests, TestCase):
     classic = False

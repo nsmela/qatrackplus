@@ -592,13 +592,6 @@ class TestClassicActionPages(ClassicData, TestCase):
             'dest_unit': self.unit_2.pk,
         }
 
-    def copy_page_data(self, response):
-        """What the classic Copy page's form posts as drawn (without a button)."""
-        soup = BeautifulSoup(response.content.decode(), 'html.parser')
-        form = soup.find('input', {'name': 'stage'}).find_parent('form')
-        form['id'] = 'copy-form'
-        return form_data(type('R', (), {'content': str(soup).encode()})(), 'copy-form')
-
     def test_copy_references(self):
         url = reverse('admin:qa_copy_refs_and_tols')
         response = self.client.get(url)
@@ -611,13 +604,20 @@ class TestClassicActionPages(ClassicData, TestCase):
         soup = BeautifulSoup(response.content.decode(), 'html.parser')
         rows = [[td.get_text(strip=True) for td in tr.find_all('td')] for tr in soup.select('#copy-preview tbody tr')]
         self.assertIn(['Output', '--', '--', '100', str(self.tolerance), 'Will change'], rows)
-        # only the Confirm button posts confirm; Cancel is a link back to the list
-        self.assertContains(response, '<button type="submit" name="confirm" value="Confirm"')
+        # the selection is shown read-only (no editable fields), Confirm posts stage=2 and
+        # Change Selection stage=0, and Cancel is a link back to the list
+        soup = BeautifulSoup(response.content.decode(), 'html.parser')
+        form = soup.find('form', id='copy-form')
+        self.assertEqual(form.find_all('select'), [])
+        self.assertEqual({i.get('type') for i in form.find_all('input')}, {'hidden'})
+        self.assertIsNotNone(form.find('button', attrs={'name': 'stage', 'value': '2'}))
+        self.assertIsNotNone(form.find('button', attrs={'name': 'stage', 'value': '0'}))
         self.assertContains(response, 'href="%s"' % admin_url(models.UnitTestInfo, 'changelist'))
         self.assertNotContains(response, 'name="cancel"')
-        data = self.copy_page_data(response)
-        self.assertNotIn('confirm', data)
-        response = self.client.post(url, dict(data, confirm='Confirm'))
+        data = form_data(response, 'copy-form')
+        self.assertEqual(data['confirm'], ['Confirm'])
+        self.assertEqual(data['dest_unit'], [str(self.unit_2.pk)])
+        response = self.client.post(url, dict(data, stage='2'))
         self.assertEqual(response.status_code, 302)
         dest = models.UnitTestInfo.objects.get(unit=self.unit_2, test=self.test)
         self.assertEqual(dest.tolerance, self.tolerance)

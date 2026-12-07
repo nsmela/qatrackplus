@@ -189,6 +189,10 @@ is nothing to copy; its reference and tolerance on the destination unit stay as
 they were, and nothing is added to its history. Tests in the list that aren't on
 the destination unit are named below the table; nothing is copied to them.
 
+The units and test list are shown but can't be edited on the preview, so what
+you confirm is the selection you previewed; use ``Change Selection`` to go back
+and change it.
+
 Each test whose reference or tolerance changes gets an entry in its reference &
 tolerance history, recording who copied it and a comment naming the unit and
 test list (cycle) it was copied from (for example, *Copied from Linac 1

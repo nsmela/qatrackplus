@@ -843,7 +843,10 @@ The classic pages are close to the old ones, but not identical. On purpose:
   *before → after*;
 * Copy References & Tolerances lists the tests it will change before you
   confirm, and its **Cancel** goes back to the list without copying (on the old
-  page, Cancel copied as well);
+  page, Cancel copied as well). The confirmation shows the units and test list
+  read-only, with **Change Selection** to go back and change them (on the old
+  page they could be changed there, and the new choice was copied without being
+  previewed);
 * a test list made with **Save as new** doesn't take the original's
   attachments;
 * an auto save's data is shown read-only, so it can't be damaged by editing it;
