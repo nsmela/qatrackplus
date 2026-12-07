@@ -260,6 +260,102 @@ def other_apps_fixture():
     fault_utils.create_fault_review_group()
 
 
+# What each QC admin URL answers to the walk's GET (with the query string in
+# qc_fixture's params). Django's own pages (changelist, add, change, delete, history)
+# answer 200 unless listed; the unnamed <object_id>/ redirects to the change page.
+# Every other URL must be listed: a new endpoint fails the walk until it is given
+# the parameters it needs and its answer is written down here, so one that just
+# answers 400 without them can't pass unexamined.
+EXPECTED_STATUS = {
+    # POST only (405 to a GET)
+    'qa_frequency_next_due': 405,
+    'qa_testlist_desc_preview': 405,
+    # django-mptt-admin's drag and drop move: POST only, answers 400 to a GET
+    'qa_category_move': 400,
+    'qa_category_tree_json': 200,
+    'qa_category_grid': 200,
+    'qa_category_jsi18n': 200,
+    # made by the application, never added in the admin
+    'qa_testinstance_add': 403,
+    'qa_testlistinstance_add': 403,
+    'qa_unittestinfo_add': 403,
+    # lists given an action's or a list_editable save's fields in the query string:
+    # Django sends unknown query parameters back to the list with ?e=1
+    'qa_unittestinfo_changelist': 302,
+    'qa_unittestcollection_changelist': 302,
+    'qa_autoreviewrule_changelist': 302,
+    'qa_testlist_slug_available': 200,
+    'qa_export_testpack': 200,
+    'qa_import_testpack': 200,
+    'qa_testlist_search_tests': 200,
+    'qa_testlist_search_sublists': 200,
+    'qa_testlist_add_test_row': 200,
+    'qa_testlist_add_sublist_card': 200,
+    'qa_testlist_duplicate_test': 200,
+    'qa_testlist_machine_values': 200,
+    'qa_testlist_machine_ref_tol': 200,
+    'qa_testlist_new_tolerance': 200,
+    'qa_testlist_assign_machine': 200,
+    'qa_copy_refs_and_tols': 200,
+    'qa_test_format_preview': 200,
+    'qa_unittestcollection_search': 200,
+    'qa_unittestcollection_preview': 200,
+    'qa_testlistcycle_search_lists': 200,
+    'qa_testlistcycle_add_row': 200,
+}
+DJANGO_PAGES = ('_changelist', '_add', '_change', '_delete', '_history')
+
+# Fewer routes than this means the walk lost some (an admin that stopped being
+# registered, or a get_urls() that no longer finds the custom ones).
+QC_ROUTES_FLOOR = 108
+OTHER_APPS_ROUTES_FLOOR = 199
+
+
+def expected_status(name):
+    """What a QC admin URL should answer the walk (None: nobody has said yet)."""
+    if name is None:
+        return 302
+    if name in EXPECTED_STATUS:
+        return EXPECTED_STATUS[name]
+    if name.endswith(DJANGO_PAGES):
+        return 200
+    return None
+
+
+def qc_routes_outside_the_admin_site(objects):
+    """(url, params, expected status) for the QC admin's helpers that aren't in admin.site's urls."""
+    test = objects[models.Test]
+    unit = objects[models.UnitTestInfo].unit
+    return [
+        # qatrack/qa/urls.py: the old recurrences helper and Copy References &
+        # Tolerances' list of a unit's test lists / cycles
+        (reverse('qa_recurrences'), {}, 200),
+        (
+            reverse(
+                'qa_copy_refs_and_tols_testlist_json',
+                kwargs={'source_unit': unit.pk, 'content_type': 'testlist'},
+            ),
+            {},
+            200,
+        ),
+        (
+            reverse(
+                'qa_copy_refs_and_tols_testlist_json',
+                kwargs={'source_unit': unit.pk, 'content_type': 'testlistcycle'},
+            ),
+            {},
+            200,
+        ),
+        # dynamic_raw_id's labels beside the builder's raw id fields (admin/dynamic_raw_id/)
+        (reverse('dynamic_raw_id:dynamic_raw_id_label', args=['qa', 'test']), {'id': test.pk}, 200),
+        (
+            reverse('dynamic_raw_id:dynamic_raw_id_multi_label', args=['qa', 'test']),
+            {'id': '%d,%d' % (test.pk, test.pk)},
+            200,
+        ),
+    ]
+
+
 class GetNeverWritesMixin:
     """Checks for one design of the pages (see the two classes at the bottom)."""
 
@@ -276,7 +372,7 @@ class GetNeverWritesMixin:
                 continue
             with CaptureQueriesContext(connection) as ctx:
                 resp = self.client.get(url, params.get(name, {}))
-            statuses[url] = resp.status_code
+            statuses[url] = (name, resp.status_code)
             if assert_ok:
                 # a 500 would raise; anything else (200, 302, 400, 403, 404, 405, 422) is fine here
                 self.assertLess(resp.status_code, 500, url)
@@ -318,17 +414,29 @@ class QCGetNeverWrites(GetNeverWritesMixin):
 
     def test_get_never_writes(self):
         routes = admin_routes(app_labels={'qa'})
-        # the app index too
         bad, skipped, statuses = self.get_all(routes, self.objects, self.params, self.kwargs)
-        with CaptureQueriesContext(connection) as ctx:
-            self.client.get(reverse('admin:app_list', kwargs={'app_label': 'qa'}))
-        if writes(ctx.captured_queries):
-            bad['app_list'] = writes(ctx.captured_queries)
+        # the app index and the QC helpers routed outside the admin site too
+        extra = [(reverse('admin:app_list', kwargs={'app_label': 'qa'}), {}, 200)]
+        extra += qc_routes_outside_the_admin_site(self.objects)
+        for url, params, expected in extra:
+            with CaptureQueriesContext(connection) as ctx:
+                resp = self.client.get(url, params)
+            self.assertEqual(resp.status_code, expected, url)
+            if writes(ctx.captured_queries):
+                bad[url] = writes(ctx.captured_queries)
         self.assertEqual(skipped, [])
         self.assertEqual(bad, {})
-        # and it really was the pages, not 404s for a wrong id
-        not_found = sorted(url for url, status in statuses.items() if status == 404)
-        self.assertEqual(not_found, [])
+        self.assertGreaterEqual(len(statuses), QC_ROUTES_FLOOR)
+        # each URL answered what it should: the page itself, not a 404 for a wrong id
+        # or a 400 for missing parameters
+        unexpected = {}
+        for url, (name, status) in statuses.items():
+            expected = expected_status(name)
+            if expected is None:
+                unexpected[url] = 'no expectation for %s: add its parameters and status' % name
+            elif status != expected:
+                unexpected[url] = '%s answered %d, expected %d' % (name, status, expected)
+        self.assertEqual(unexpected, {})
 
 
 class OtherAppsGetNeverWrites(GetNeverWritesMixin):
@@ -352,6 +460,7 @@ class OtherAppsGetNeverWrites(GetNeverWritesMixin):
         routes = admin_routes(exclude_app_labels={'qa'})
         bad, skipped, statuses = self.get_all(routes, self.objects_for(routes), {}, {})
         self.assertEqual(bad, {})
+        self.assertGreaterEqual(len(statuses), OTHER_APPS_ROUTES_FLOOR)
 
 
 class TestWriteDetector(TestCase):
