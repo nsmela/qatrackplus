@@ -7,6 +7,7 @@ the historical models of 0063, exactly as ``migrate`` runs it.
 
 import datetime
 import importlib
+import random
 from types import SimpleNamespace
 
 from django.db import connection
@@ -200,7 +201,181 @@ class TestConvertLegacyBooleanReferencesEmpty(TestCase):
         models.UnitTestInfoChange.objects.all().delete()
         models.UnitTestInfo.objects.all().delete()
         models.Reference.objects.all().delete()
-        assert run_migration() == {'converted': 0, 'shared': 0, 'not_zero_or_one': 0}
+        lines = []
+        assert run_migration(log=lines.append) == {'converted': 0, 'shared': 0, 'not_zero_or_one': 0}
+        # nothing to report, so nothing is printed (a fresh install migrates quietly)
+        assert lines == []
+
+
+def brute_force_rule():
+    """The conversion rule, written out naively in Python: the pks that should be converted.
+
+    A row is converted when it is not Boolean-typed, its value is exactly 0 or 1, a
+    UnitTestInfo or TestInstance points at it, and every UnitTestInfo, TestInstance
+    and UnitTestInfoChange that points at it belongs to a Boolean test.
+    """
+    out = set()
+    for ref in models.Reference.objects.all():
+        if ref.type == models.BOOLEAN or not (ref.value == 0 or ref.value == 1):
+            continue
+        utis = list(models.UnitTestInfo.objects.filter(reference=ref).select_related('test'))
+        tis = list(models.TestInstance.objects.filter(reference=ref).select_related('unit_test_info__test'))
+        changes = list(models.UnitTestInfoChange.objects.filter(reference=ref).select_related('unit_test_info__test'))
+        if not utis and not tis:
+            continue
+        types = (
+            [u.test.type for u in utis]
+            + [t.unit_test_info.test.type for t in tis]
+            + [c.unit_test_info.test.type for c in changes]
+        )
+        if all(t == models.BOOLEAN for t in types):
+            out.add(ref.pk)
+    return out
+
+
+def boolean_pks():
+    return set(models.Reference.objects.filter(type=models.BOOLEAN).values_list('pk', flat=True))
+
+
+class TestConvertLegacyBooleanReferencesEdgeCases(TestCase):
+    """Adversarial cases, each checked against the brute-force rule as well as by hand."""
+
+    def setUp(self):
+        self.user = create_user(uname='probe')
+        self.status = utils.create_status()
+        self.tli = utils.create_test_list_instance()
+
+    def ref(self, value, ref_type=models.NUMERICAL):
+        return utils.create_reference(name='r', ref_type=ref_type, value=value, created_by=self.user)
+
+    def result(self, uti, ref):
+        ti = utils.create_test_instance(
+            test_list_instance=self.tli, unit_test_info=uti, value=1, created_by=self.user, status=self.status
+        )
+        models.TestInstance.objects.filter(pk=ti.pk).update(reference=ref)
+        return ti
+
+    def history(self, uti, ref):
+        return models.UnitTestInfoChange.objects.create(
+            unit_test_info=uti,
+            reference=ref,
+            reference_changed=True,
+            tolerance=None,
+            tolerance_changed=False,
+            changed_by=self.user,
+            comment='',
+        )
+
+    def test_every_test_type_as_current_reference_result_or_history(self):
+        """Only a Boolean test's current reference or result is converted; history alone is not."""
+        expect = set()
+        unit = utils.create_unit()
+        for i, (test_type, _) in enumerate(models.TEST_TYPE_CHOICES):
+            uti = utils.create_unit_test_info(
+                unit=unit, test=utils.create_test(name='t %s' % test_type, test_type=test_type)
+            )
+            for kind in ('current', 'result', 'history'):
+                ref = self.ref(i % 2)
+                if kind == 'current':
+                    models.UnitTestInfo.objects.filter(pk=uti.pk).update(reference=ref)
+                elif kind == 'result':
+                    self.result(uti, ref)
+                else:
+                    self.history(uti, ref)
+                if test_type == models.BOOLEAN and kind != 'history':
+                    expect.add(ref.pk)
+        assert brute_force_rule() == expect
+        counts = run_migration()
+        assert boolean_pks() == expect
+        assert counts['converted'] == len(expect)
+
+    def test_only_exact_zero_or_one_is_converted(self):
+        uti = utils.create_unit_test_info(test=utils.create_test(name='b', test_type=models.BOOLEAN))
+        converted = (0, 1, 0.0, 1.0, -0.0)
+        left = (1.0000001, 0.9999999999999999, 1e-300, 2, -1, 0.5, float('inf'))
+        pks = {}
+        for value in converted + left:
+            ref = self.ref(value)
+            self.result(uti, ref)
+            pks[repr(value)] = ref.pk
+        counts = run_migration()
+        types = {k: models.Reference.objects.get(pk=pk).type for k, pk in pks.items()}
+        for value in converted:
+            assert types[repr(value)] == models.BOOLEAN, value
+        for value in left:
+            assert types[repr(value)] == models.NUMERICAL, value
+        assert counts == {'converted': len(converted), 'shared': 0, 'not_zero_or_one': len(left)}
+        # every converted row is a valid Boolean reference
+        for ref in models.Reference.objects.filter(type=models.BOOLEAN):
+            ref.clean_fields()
+
+    def test_inactive_and_shared_combinations(self):
+        boolean = utils.create_test(name='b', test_type=models.BOOLEAN)
+        numerical = utils.create_test(name='n', test_type=models.SIMPLE)
+        inactive_unit = utils.create_unit(active=False)
+        # an inactive unit's inactive assignment still counts as a Boolean use
+        on_inactive = self.ref(1)
+        utils.create_unit_test_info(unit=inactive_unit, test=boolean, ref=on_inactive, active=False)
+        bool_uti = utils.create_unit_test_info(unit=utils.create_unit(), test=boolean)
+        num_uti = utils.create_unit_test_info(unit=inactive_unit, test=numerical)
+        # Boolean result + numerical history
+        result_and_num_history = self.ref(1)
+        self.result(bool_uti, result_and_num_history)
+        self.history(num_uti, result_and_num_history)
+        # Boolean current reference + numerical result
+        current_and_num_result = self.ref(0)
+        models.UnitTestInfo.objects.filter(pk=bool_uti.pk).update(reference=current_and_num_result)
+        self.result(num_uti, current_and_num_result)
+        # Boolean result + another Boolean test's history
+        result_and_bool_history = self.ref(0)
+        other_bool_uti = utils.create_unit_test_info(
+            unit=inactive_unit, test=utils.create_test(name='b2', test_type=models.BOOLEAN)
+        )
+        self.result(bool_uti, result_and_bool_history)
+        self.history(other_bool_uti, result_and_bool_history)
+        # only a Boolean test's history names it: left alone, and not counted
+        history_only = self.ref(1)
+        self.history(other_bool_uti, history_only)
+
+        expect = {on_inactive.pk, result_and_bool_history.pk}
+        assert brute_force_rule() == expect
+        assert run_migration() == {'converted': 2, 'shared': 2, 'not_zero_or_one': 0}
+        assert boolean_pks() == expect
+
+    def test_random_data_matches_the_brute_force_rule(self):
+        rnd = random.Random(1234)
+        all_types = [t for t, _ in models.TEST_TYPE_CHOICES]
+        unit_a, unit_b = utils.create_unit(), utils.create_unit()
+        tests = [
+            utils.create_test(name='t%d' % i, test_type=rnd.choice(all_types + [models.BOOLEAN] * 8)) for i in range(14)
+        ]
+        utis = [utils.create_unit_test_info(unit=u, test=t) for t in tests for u in (unit_a, unit_b)]
+        refs = [
+            self.ref(
+                rnd.choice([0, 1, 0, 1, 1.0, 2, 0.5, -0.0]),
+                rnd.choice([models.NUMERICAL] * 4 + [models.BOOLEAN]),
+            )
+            for _ in range(120)
+        ]
+        for ref in refs:
+            if ref.type == models.BOOLEAN and ref.value not in (0, 1):
+                models.Reference.objects.filter(pk=ref.pk).update(value=1)
+        for uti in utis:
+            if rnd.random() < 0.7:
+                models.UnitTestInfo.objects.filter(pk=uti.pk).update(reference=rnd.choice(refs))
+        for _ in range(150):
+            self.result(rnd.choice(utis), rnd.choice(refs))
+        for _ in range(40):
+            self.history(rnd.choice(utis), rnd.choice(refs))
+
+        before = dict(models.Reference.objects.values_list('pk', 'type'))
+        expect = brute_force_rule()
+        assert expect, 'the random data should have something to convert'
+        counts = run_migration(batch_size=7)
+        after = dict(models.Reference.objects.values_list('pk', 'type'))
+        assert {pk for pk in before if before[pk] != after[pk]} == expect
+        assert counts['converted'] == len(expect)
+        assert run_migration()['converted'] == 0
 
 
 class TestMigration0063MigratesBothWays(LegacyReferenceData, TransactionTestCase):
