@@ -16,6 +16,7 @@ from bs4 import BeautifulSoup
 from django.contrib import admin
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ImproperlyConfigured
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -25,6 +26,8 @@ from qatrack.accounts.tests.utils import create_user
 from qatrack.qa import admin as qa_admin
 from qatrack.qa import models
 from qatrack.qa.tests import utils as qa_utils
+from qatrack.qa.utils import qc_admin_classic
+from qatrack.qatrack_core.checks import check_qc_admin_classic
 
 # Markup only the card templates draw: the title row and the cards.
 CARD_MARKERS = ('tl-header-title', 'tl-card-title', 'qc-card')
@@ -684,3 +687,469 @@ class TestUpdateCombo(ClassicData, TestCase):
         user = create_user(is_superuser=False, uname='nobody', pwd='pwd')
         self.client.force_login(user)
         self.assertEqual(self.client.get(self.url(models.TestList)).status_code, 403)
+
+    def test_anonymous_redirected_to_login(self):
+        response = self.client.get(self.url(models.TestList))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('login', response['Location'])
+
+    def test_missing_content_type(self):
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(reverse('updatecombo', kwargs={'id': 999999})).status_code, 404)
+        self.assertEqual(self.client.get(reverse('updatecombo')).status_code, 404)
+
+    def test_view_only_user(self):
+        user = create_user(is_superuser=False, uname='viewer', pwd='pwd')
+        user.user_permissions.add(Permission.objects.get(codename='view_unittestcollection'))
+        self.client.force_login(user)
+        self.assertEqual(self.client.get(self.url(models.TestList)).status_code, 200)
+
+
+@override_settings(QC_ADMIN_CLASSIC=True)
+class TestClassicFailedSaveAsNew(ClassicData, TestCase):
+    """Django's own Save as new on the classic Test List page: a failed attempt comes
+    back offering Save as new again, and correcting it creates the copy."""
+
+    def setUp(self):
+        self.make_data()
+        self.client.force_login(self.user)
+
+    def test_failed_then_corrected(self):
+        url = admin_url(models.TestList, 'change', self.test_list.pk)
+        data = form_data(self.client.get(url), 'testlist_form')
+        # a slug another list already has: refused
+        data.update({'name': 'Morning QC Copy', 'slug': self.other_list.slug, '_saveasnew': 'Save as new'})
+        response = self.client.post(url, data)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'already exists')
+        self.assertEqual(card_templates(response), [])
+        self.assertContains(response, 'name="_saveasnew"')
+        self.assertNotContains(response, 'name="_save"')
+        self.assertNotContains(response, 'name="_addanother"')
+        # the page as drawn, corrected, saved again with Save as new
+        retry = form_data(response, 'testlist_form')
+        retry.update({'slug': 'morning-qc-copy', '_saveasnew': 'Save as new'})
+        response = self.client.post(url, retry)
+        self.assertEqual(response.status_code, 302, response.content.decode()[:3000])
+        copy = models.TestList.objects.get(slug='morning-qc-copy')
+        self.assertEqual(set(copy.tests.all()), {self.test, self.test_2})
+        self.assertEqual(list(copy.children.values_list('child', flat=True)), [self.sublist.pk])
+        self.test_list.refresh_from_db()
+        self.assertEqual(self.test_list.name, 'Morning QC')
+        self.assertEqual(self.test_list.testlistmembership_set.count(), 2)
+
+
+def classic_admin_class(model_admin):
+    """A subclass of ``model_admin``'s class whose plain attributes are its classic-mode
+    values, so Django's admin checks (which read the attributes) look at them."""
+    names = (
+        'fields',
+        'list_display',
+        'list_display_links',
+        'list_filter',
+        'fieldsets',
+        'readonly_fields',
+        'form',
+        'save_as',
+        'filter_horizontal',
+    )
+    attrs = {'__module__': __name__}
+    for name in names:
+        classic = getattr(model_admin, 'classic_%s' % name, qa_admin.QC_SAME_IN_BOTH)
+        attrs[name] = getattr(model_admin, name) if classic is qa_admin.QC_SAME_IN_BOTH else classic
+    return type('Classic%s' % type(model_admin).__name__, (type(model_admin),), attrs)
+
+
+def qc_admins():
+    return [(m, a) for m, a in admin.site._registry.items() if type(a).__module__ == 'qatrack.qa.admin']
+
+
+@override_settings(QC_ADMIN_CLASSIC=True)
+class TestClassicAdminValues(ClassicData, TestCase):
+    """The classic values pass Django's admin checks and stay what the old pages had."""
+
+    # The QATrack+ scripts each classic page loads, in order (Django's own admin
+    # scripts are left out: their order is Django's).
+    CLASSIC_JS = {
+        models.Tolerance: ['jquery/js/jquery.min.js', 'js/tolerance_admin.js'],
+        models.AutoReviewRule: [],
+        models.AutoReviewRuleSet: [],
+        models.AutoSave: [],
+        models.Category: [],
+        models.TestList: [
+            'jquery/js/jquery.min.js',
+            'js/jquery-ui.init.js',
+            'js/jquery-ui.min.js',
+            'js/m2m_drag_admin_testlist.js',
+            'js/admin_description_editor.js',
+            'ace/ace.js',
+        ],
+        models.Test: [
+            'jquery/js/jquery.min.js',
+            'js/test_admin.js',
+            'js/admin_description_editor.js',
+            'ace/ace.js',
+            'select2/js/select2.js',
+        ],
+        models.UnitTestInfo: ['jquery/js/jquery.min.js', 'select2/js/select2.js', 'js/unittestinfo_admin.js'],
+        models.UnitTestCollection: [
+            'jquery/js/jquery.min.js',
+            'js/jquery-ui.init.js',
+            'js/jquery-ui.min.js',
+            'js/select2.min.js',
+        ],
+        models.TestListCycle: [
+            'jquery/js/jquery.min.js',
+            'js/jquery-ui.init.js',
+            'js/jquery-ui.min.js',
+            'js/collapsed_stacked_inlines.js',
+            'js/m2m_drag_admin.js',
+            'js/admin_description_editor.js',
+            'ace/ace.js',
+        ],
+        models.Frequency: [
+            'jquery/js/jquery.min.js',
+            'js/jquery-ui.min.js',
+            'moment/js/moment.min.js',
+            'moment/js/moment-timezone-with-data.min.js',
+            'rrule/js/rrule-tz.min.js',
+            'd3/js/d3-3.5.6.min.js',
+            'cal-heatmap/js/cal-heatmap.min.js',
+            'js/frequency_admin.js',
+        ],
+        models.TestInstanceStatus: [
+            'jquery/js/jquery.min.js',
+            'colorpicker/js/bootstrap-colorpicker.min.js',
+            'qatrack_core/js/admin_colourpicker.js',
+        ],
+        models.TestInstance: [],
+        models.TestListInstance: [],
+    }
+
+    CLASSIC_COLUMNS = {
+        models.Tolerance: ['__str__'],
+        models.AutoReviewRule: ['__str__', 'pass_fail', 'status'],
+        models.AutoReviewRuleSet: ['__str__', 'is_default', 'rules_text'],
+        models.AutoSave: [
+            'created',
+            'created_by',
+            'modified',
+            'modified_by',
+            'unit',
+            'unit_test_collection',
+            'test_list',
+            'recover',
+        ],
+        models.Category: ['name', 'get_description'],
+        models.TestList: ['name', 'id', 'slug', 'parent_of', 'child_of', 'modified', 'modified_by'],
+        models.Test: ['name', 'id', 'slug', 'category', 'type', 'obj_created', 'obj_modified'],
+        models.UnitTestInfo: ['test_name', 'unit', 'test_type', 'reference', 'tolerance'],
+        models.UnitTestCollection: [
+            'name',
+            'site_name',
+            'unit_name',
+            'freq_name',
+            'assigned_to_name',
+            'get_content_type',
+            'active',
+        ],
+        models.TestListCycle: ['name', 'all_lists'],
+        models.Frequency: ['name', 'get_recurrences', 'window_start', 'window_end'],
+        models.TestInstanceStatus: ['name', 'is_default', 'requires_review', 'valid', 'colour_swatch'],
+        models.TestInstance: [
+            '__str__',
+            'test_list_instance',
+            'test_name',
+            'unit_name',
+            'test_list_name',
+            'work_completed',
+            'created_by',
+        ],
+        models.TestListInstance: ['__str__', 'utc_unit_name', 'test_list', 'work_completed', 'created_by'],
+    }
+
+    CLASSIC_FIELDSETS = {
+        models.Tolerance: [
+            (
+                None,
+                [
+                    'type',
+                    'act_low',
+                    'tol_low',
+                    'tol_high',
+                    'act_high',
+                    'mc_pass_choices',
+                    'mc_tol_choices',
+                    'bool_warning_only',
+                ],
+            ),
+        ],
+        models.AutoReviewRule: [(None, ['pass_fail', 'status'])],
+        models.AutoReviewRuleSet: [(None, ['name', 'rules', 'is_default'])],
+        models.AutoSave: [(None, ['work_started', 'work_completed', 'day', 'saved_data'])],
+        models.Category: [(None, ['name', 'slug', 'description', 'parent'])],
+        models.TestList: [
+            ('Test List', ['id', 'name', 'slug', 'description', 'javascript', 'warning_message']),
+            ('Sublist Memberships', []),
+        ],
+        models.Test: [
+            ('Test ID', ['id']),
+            ('Test options', ['name', 'display_name', 'slug', 'description', 'procedure', 'category']),
+            (
+                'Test type options',
+                [
+                    'type',
+                    'flag_when',
+                    'choices',
+                    'constant_value',
+                    'wrap_low',
+                    'wrap_high',
+                    'calculation_procedure',
+                    'display_image',
+                    'hidden',
+                    'chart_visibility',
+                    'skip_without_comment',
+                    'require_comment',
+                    'formatting',
+                ],
+            ),
+            ('Autoreview Rules', ['autoreviewruleset']),
+            ('Memberships & Assignments', []),
+        ],
+        models.UnitTestInfo: [
+            (None, ['unit', 'test', 'reference', 'tolerance']),
+            ('Reference Value', ['test_type', 'reference_value', 'reference_set_by', 'reference_set', 'comment']),
+            ('History', ['history']),
+        ],
+        models.UnitTestCollection: [
+            (
+                None,
+                [
+                    'unit',
+                    'frequency',
+                    'due_date',
+                    'auto_schedule',
+                    'assigned_to',
+                    'visible_to',
+                    'active',
+                    'content_type',
+                    'object_id',
+                ],
+            ),
+        ],
+        models.TestListCycle: [
+            (None, ['name', 'slug', 'description', 'javascript', 'drop_down_label', 'day_option_text']),
+        ],
+        models.Frequency: [(None, ['name', 'slug', 'window_start', 'window_end', 'recurrences'])],
+        models.TestInstanceStatus: [
+            (
+                None,
+                [
+                    'name',
+                    'slug',
+                    'description',
+                    'is_default',
+                    'requires_review',
+                    'export_by_default',
+                    'valid',
+                    'colour',
+                ],
+            ),
+        ],
+        models.TestInstance: [
+            (
+                None,
+                [
+                    'status',
+                    'value',
+                    'string_value',
+                    'date_value',
+                    'datetime_value',
+                    'json_value',
+                    'skipped',
+                    'comment',
+                    'work_completed',
+                    'order',
+                    'created',
+                ],
+            ),
+        ],
+        models.TestListInstance: [
+            (
+                None,
+                [
+                    'work_started',
+                    'work_completed',
+                    'due_date',
+                    'in_progress',
+                    'user_key',
+                    'include_for_scheduling',
+                    'reviewed',
+                    'all_reviewed',
+                    'day',
+                    'modified',
+                ],
+            ),
+        ],
+    }
+
+    def setUp(self):
+        self.make_data()
+        self.client.force_login(self.user)
+        self.request = self.client.get(admin_url(models.Test, 'changelist')).wsgi_request
+
+    def test_admin_checks(self):
+        self.assertEqual(len(qc_admins()), 14)
+        for model, model_admin in qc_admins():
+            with self.subTest(admin=type(model_admin).__name__):
+                checked = classic_admin_class(model_admin)(model, admin.site)
+                self.assertEqual(checked.check(), [])
+
+    def test_admin_checks_catch_a_typo(self):
+        model_admin = admin.site._registry[models.Test]
+        bad = type('BadTestAdmin', (type(model_admin),), {'classic_list_display': ['name', 'no_such_column']})
+        errors = classic_admin_class(bad(models.Test, admin.site))(models.Test, admin.site).check()
+        self.assertEqual([e.id for e in errors], ['admin.E108'])
+
+    def test_media(self):
+        for model, model_admin in qc_admins():
+            with self.subTest(admin=type(model_admin).__name__):
+                js = [str(p) for p in model_admin.media._js if not str(p).startswith('admin/')]
+                self.assertEqual(js, self.CLASSIC_JS[model])
+
+    def test_list_columns(self):
+        for model, model_admin in qc_admins():
+            with self.subTest(admin=type(model_admin).__name__):
+                columns = [getattr(c, '__name__', c) for c in model_admin.get_list_display(self.request)]
+                self.assertEqual(columns, self.CLASSIC_COLUMNS[model])
+
+    def test_fieldsets(self):
+        for model, model_admin in qc_admins():
+            with self.subTest(admin=type(model_admin).__name__):
+                fieldsets = [
+                    (str(name) if name else None, list(opts['fields']))
+                    for name, opts in model_admin.get_fieldsets(self.request, self.objects[model])
+                ]
+                self.assertEqual(fieldsets, self.CLASSIC_FIELDSETS[model])
+
+    def test_list_links(self):
+        expected = {models.TestList: ('name',), models.TestListInstance: ('__str__',)}
+        for model, links in expected.items():
+            model_admin = admin.site._registry[model]
+            list_display = model_admin.get_list_display(self.request)
+            self.assertEqual(tuple(model_admin.get_list_display_links(self.request, list_display)), links)
+        response = self.client.get(admin_url(models.TestList, 'changelist'))
+        self.assertContains(response, 'href="%s' % admin_url(models.TestList, 'change', self.test_list.pk))
+
+    def test_auto_save_has_no_card_classes(self):
+        response = self.client.get(admin_url(models.AutoSave, 'change', self.autosave.pk))
+        self.assertNotContains(response, 'qcas-')
+        self.assertContains(response, '<pre>')
+
+
+class TestClassicSettingValue(TestCase):
+    """QC_ADMIN_CLASSIC is read as a yes or no, never by Python truthiness."""
+
+    def test_values(self):
+        cases = [
+            (True, True),
+            (False, False),
+            (1, True),
+            (0, False),
+            (None, False),
+            ('true', True),
+            ('Yes', True),
+            ('on', True),
+            ('1', True),
+            ('false', False),
+            ('False', False),
+            ('no', False),
+            ('off', False),
+            ('0', False),
+            ('', False),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value), self.settings(QC_ADMIN_CLASSIC=value):
+                self.assertIs(qc_admin_classic(), expected)
+
+    def test_nonsense_refused(self):
+        for value in ('maybe', 2, [True]):
+            with self.subTest(value=value), self.settings(QC_ADMIN_CLASSIC=value):
+                with self.assertRaises(ImproperlyConfigured):
+                    qc_admin_classic()
+                self.assertEqual([e.id for e in check_qc_admin_classic(None)], ['qatrack.E005'])
+        with self.settings(QC_ADMIN_CLASSIC=True):
+            self.assertEqual(check_qc_admin_classic(None), [])
+
+
+@override_settings(QC_ADMIN_CLASSIC=True)
+class TestClassicPermissionsAndExtraPages(ClassicData, TestCase):
+    """View-only users can't save from a classic page; delete pages, popups and links."""
+
+    def setUp(self):
+        self.make_data()
+
+    def test_view_only_posts_refused(self):
+        self.client.force_login(self.make_view_only_user())
+        for model in QC_MODELS:
+            url = admin_url(model, 'change', self.objects[model].pk)
+            with self.subTest(url=url):
+                self.assertEqual(self.client.post(url, {'name': 'x'}).status_code, 403)
+        for name in ('admin:qa_export_testpack', 'admin:qa_import_testpack', 'admin:qa_copy_refs_and_tols'):
+            with self.subTest(url=name):
+                self.assertEqual(self.client.post(reverse(name), {}).status_code, 403)
+
+    def test_action_links_only_for_users_who_can_use_them(self):
+        self.client.force_login(self.make_view_only_user())
+        response = self.client.get(admin_url(models.UnitTestInfo, 'changelist'))
+        self.assertNotContains(response, reverse('admin:qa_copy_refs_and_tols'))
+        response = self.client.get(admin_url(models.TestList, 'changelist'))
+        self.assertNotContains(response, reverse('admin:qa_export_testpack'))
+        self.assertNotContains(response, reverse('admin:qa_import_testpack'))
+        self.client.force_login(self.user)
+        response = self.client.get(admin_url(models.UnitTestInfo, 'changelist'))
+        self.assertContains(response, reverse('admin:qa_copy_refs_and_tols'))
+        response = self.client.get(admin_url(models.TestList, 'changelist'))
+        self.assertContains(response, reverse('admin:qa_export_testpack'))
+
+    def test_delete_pages(self):
+        self.client.force_login(self.user)
+        deletable = {
+            models.Category: self.category,
+            models.TestInstance: self.ti,
+            models.Frequency: self.frequency,
+            models.AutoReviewRule: self.rule_2,
+            models.AutoReviewRuleSet: self.ruleset,
+            models.AutoSave: self.autosave,
+            models.Tolerance: self.tolerance,
+            models.Test: self.test_4,
+            models.TestList: self.other_list,
+            models.TestListCycle: self.cycle,
+            models.UnitTestCollection: self.utc_2,
+            models.TestInstanceStatus: self.status,
+            models.UnitTestInfo: self.uti,
+            models.TestListInstance: self.tli,
+        }
+        self.assertEqual(set(deletable), set(QC_MODELS))
+        for model, obj in deletable.items():
+            url = admin_url(model, 'delete', obj.pk)
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(card_templates(response), [])
+        response = self.client.post(admin_url(models.AutoSave, 'delete', self.autosave.pk), {'post': 'yes'})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(models.AutoSave.objects.filter(pk=self.autosave.pk).exists())
+
+    def test_popups(self):
+        self.client.force_login(self.user)
+        for model in QC_MODELS:
+            urls = [admin_url(model, 'change', self.objects[model].pk) + '?_popup=1']
+            if model not in NO_ADD:
+                urls.append(admin_url(model, 'add') + '?_popup=1')
+            for url in urls:
+                with self.subTest(url=url):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(card_templates(response), [])
+                    self.assertContains(response, 'name="_popup"')
