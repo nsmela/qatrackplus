@@ -10,7 +10,6 @@ from django.core.exceptions import ValidationError
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import HttpResponse
 from django.urls import reverse, reverse_lazy
-from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
 from django.utils.translation import ngettext
@@ -20,6 +19,7 @@ from qatrack.qa import models
 from qatrack.qa.forms.admin import COPY_CHANGE, CopyReferencesAndTolerancesForm
 from qatrack.qa.testpack import add_testpack, create_testpack
 from qatrack.qa.utils import qc_template
+from qatrack.qatrack_core.utils import safe_next_url
 
 logger = logging.getLogger('qatrack')
 
@@ -184,12 +184,7 @@ class ImportTestPack(PermissionRequiredMixin, FormView):
         Only to a page on this site: ``next`` comes from the address, so anyone can
         put another site there.
         """
-        next_ = self.request.GET.get("next", None)
-        if next_ and url_has_allowed_host_and_scheme(
-            next_, allowed_hosts={self.request.get_host()}, require_https=self.request.is_secure(),
-        ):
-            return next_
-        return reverse("admin:qa_import_testpack")
+        return safe_next_url(self.request, reverse("admin:qa_import_testpack"))
 
     @staticmethod
     def _selected_keys(value):

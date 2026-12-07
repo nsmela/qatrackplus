@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import random
+from urllib.parse import quote
 
 import django.forms
 from django.conf import settings
@@ -1381,6 +1382,21 @@ class TestPerformQA(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual("/", response['location'])
 
+    def test_perform_next_only_goes_to_this_site(self):
+        for next_ in ('https://example.com/', '//example.com/', '/\\example.com/', 'javascript:alert(1)'):
+            data = {
+                "work_started": "2012-11-07 00:09",
+                "status": self.status.pk,
+                "form-TOTAL_FORMS": len(self.tests),
+                "form-INITIAL_FORMS": len(self.tests),
+                "form-MAX_NUM_FORMS": "",
+            }
+            self.set_form_data(data)
+            response = self.client.post(self.url + "?next=" + quote(next_, safe=''), data=data)
+            self.assertEqual(response.status_code, 302)
+            self.assertFalse(response['location'].startswith(('http', '//', '/\\', 'javascript')), next_)
+            self.assertNotIn('example.com', response['location'])
+
     def test_perform_valid_redirect_non_statff(self):
         data = {
             "work_started": "2012-11-07 00:09",
@@ -2046,6 +2062,12 @@ class TestEditTestListInstance(TestCase):
         response = self.client.post(self.url + "?next=%s" % reverse("home"), data=self.base_data)
         self.assertEqual(302, response.status_code)
 
+    def test_next_only_goes_to_this_site(self):
+        for next_ in ('https://example.com/', '//example.com/', '/\\example.com/', 'javascript:alert(1)'):
+            response = self.client.post(self.url + "?next=" + quote(next_, safe=''), data=self.base_data)
+            self.assertEqual(302, response.status_code)
+            self.assertEqual(response['Location'], reverse('unreviewed'), next_)
+
     def test_invalid_ref_on_edit(self):
 
         ref = utils.create_reference()
@@ -2126,6 +2148,26 @@ class TestReviewTestListInstance(TestCase):
         ti = models.TestInstance.objects.get(pk=self.ti.pk)
         self.assertEqual(ti.status, self.review_status)
         self.assertEqual(0, models.TestListInstance.objects.unreviewed().count())
+
+    def test_update_next_only_goes_to_this_site(self):
+        """BaseEditTestListInstance.get_success_url: ?next= only when it points at this site."""
+        self.base_data.update({"testinstance_set-0-status": self.review_status.pk})
+        for next_ in ('https://example.com/', '//example.com/', '/\\example.com/', 'javascript:alert(1)'):
+            response = self.client.post(self.url + '?next=' + quote(next_, safe=''), data=self.base_data)
+            self.assertEqual(302, response.status_code)
+            self.assertEqual(response['Location'], reverse('unreviewed'), next_)
+        response = self.client.post(self.url + '?next=/qa/', data=self.base_data)
+        self.assertEqual(response['Location'], '/qa/')
+
+    def test_delete_next_only_goes_to_this_site(self):
+        """TestListInstanceDelete.get_success_url: ?next= only when it points at this site."""
+        for next_ in ('https://example.com/', '//example.com/', '/\\example.com/', 'javascript:alert(1)') + ('/qa/',):
+            tli = utils.create_test_list_instance(unit_test_collection=self.utc)
+            url = reverse('delete_test_list_instance', kwargs={'pk': tli.pk})
+            response = self.client.post(url + '?next=' + quote(next_, safe=''))
+            self.assertEqual(302, response.status_code)
+            self.assertEqual(response['Location'], '/qa/' if next_ == '/qa/' else reverse('home'), next_)
+            self.assertFalse(models.TestListInstance.objects.filter(pk=tli.pk).exists())
 
     def test_update_still_requires_review(self):
 

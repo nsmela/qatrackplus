@@ -1,5 +1,6 @@
 import json
 from unittest import mock
+from urllib.parse import quote
 
 from django.contrib.auth.models import Permission, User
 from django.core.serializers.json import DjangoJSONEncoder
@@ -714,6 +715,17 @@ class TestEditServiceEvent(TestCase):
         response = self.client.post(self.url, data=data)
 
         self.assertEqual(response.status_code, 302)
+
+    def test_edit_next_only_goes_to_this_site(self):
+        """?next= is followed after saving only when it points at this site."""
+        for next_, expected in [(n, reverse('sl_dash')) for n in ('https://example.com/', '//example.com/', '/\\example.com/', 'javascript:alert(1)')] + [('/qa/', '/qa/')]:
+            url = self.url + '?next=' + quote(next_, safe='')
+            response = self.client.get(url)
+            # (the page keeps it in its context as next_url: only a safe one)
+            self.assertEqual(response.context['next_url'], None if expected != next_ else next_)
+            response = self.client.post(url, data=dict(self.data))
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(response['Location'], expected, next_)
 
     def test_edit_status_invalid(self):
 

@@ -25,6 +25,7 @@ from django.views.generic import (
 )
 
 from qatrack.qatrack_core.dates import format_datetime
+from qatrack.qatrack_core.utils import safe_next_url
 from qatrack.reports.qc.testlistinstance import TestListInstanceDetailsReport
 from qatrack.service_log.models import (
     ReturnToServiceQA,
@@ -253,7 +254,7 @@ class TestListInstanceDelete(PermissionRequiredMixin, DeleteView):
     model = models.TestListInstance
 
     def get_success_url(self):
-        return self.request.GET.get("next", reverse("home"))
+        return safe_next_url(self.request, reverse("home"))
 
     def delete(self, request, *args, **kwargs):
         service_events = ServiceEvent.objects.filter(returntoserviceqa__test_list_instance_id=kwargs['pk'])

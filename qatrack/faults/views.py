@@ -45,6 +45,7 @@ from qatrack.attachments.models import Attachment
 from qatrack.faults import forms, models
 from qatrack.qa.views.perform import ChooseUnit
 from qatrack.qatrack_core.serializers import QATrackJSONEncoder
+from qatrack.qatrack_core.utils import safe_next_url
 from qatrack.service_log import models as sl_models
 from qatrack.units.models import Unit
 
@@ -631,7 +632,7 @@ class DeleteFault(PermissionRequiredMixin, DeleteView):
     model = models.Fault
 
     def get_success_url(self):
-        return self.request.GET.get("next", reverse("fault_list"))
+        return safe_next_url(self.request, reverse("fault_list"))
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)

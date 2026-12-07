@@ -7,6 +7,7 @@ from pathlib import Path
 from dateutil import relativedelta as rdelta
 from django.conf import settings
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.text import slugify
 
 
@@ -498,3 +499,19 @@ def unique_slug_generator(instance, text, manager=None):
             append += 1
         else:
             return slug
+
+
+def safe_next_url(request, default=None, param="next"):
+    """The page ``request.GET[param]`` names, when it is on this site; else ``default``.
+
+    Pages that go back to "where you came from" after saving or deleting read it
+    from the address, so anyone can put another site there and send whoever
+    follows their link on to it. Only a page on this site (with https when this
+    request used it) is followed, as Django's own login view does.
+    """
+    next_ = request.GET.get(param)
+    if next_ and url_has_allowed_host_and_scheme(
+        next_, allowed_hosts={request.get_host()}, require_https=request.is_secure(),
+    ):
+        return next_
+    return default

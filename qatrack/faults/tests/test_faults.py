@@ -1,4 +1,5 @@
 from unittest import mock
+from urllib.parse import quote
 
 from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import Permission, User
@@ -825,6 +826,19 @@ class TestCRUDFault(TestCase):
         assert resp.status_code == 302
         assert resp.url == '/faults/'
         assert Fault.objects.count() == 0
+
+    def test_delete_next_only_goes_to_this_site(self):
+        """?next= is followed after deleting only when it points at this site."""
+        for next_ in ('https://example.com/', '//example.com/', '/\\example.com/', 'javascript:alert(1)'):
+            fault = utils.create_fault(unit=self.unit)
+            delete_url = reverse("fault_delete", kwargs={'pk': fault.pk})
+            resp = self.client.post(delete_url + '?next=' + quote(next_, safe=''))
+            assert resp.status_code == 302
+            assert resp.url == '/faults/', next_
+            assert not Fault.objects.filter(pk=fault.pk).exists()
+        fault = utils.create_fault(unit=self.unit)
+        resp = self.client.post(reverse("fault_delete", kwargs={'pk': fault.pk}) + '?next=/faults/?page=2')
+        assert resp.url == '/faults/?page=2'
 
     def test_review_fault(self):
         fault = utils.create_fault(unit=self.unit)

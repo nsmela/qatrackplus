@@ -80,6 +80,7 @@ from qatrack.qatrack_core.dates import (
     parse_date,
 )
 from qatrack.qatrack_core.serializers import QATrackJSONEncoder
+from qatrack.qatrack_core.utils import safe_next_url
 from qatrack.reports.service_log import ServiceEventDetailsReport
 from qatrack.service_log import (
     forms,
@@ -408,7 +409,7 @@ class ServiceEventUpdateCreate(
         context_data['attachments'] = self.object.attachment_set.all() if self.object else []
 
         if self.request.GET.get('next'):
-            context_data['next_url'] = self.request.GET.get('next')
+            context_data['next_url'] = safe_next_url(self.request)
         return context_data
 
     def form_invalid(self, form):
@@ -684,11 +685,7 @@ class ServiceEventUpdateCreate(
         return HttpResponseRedirect(self.get_success_url())
 
     def get_success_url(self):
-        next_ = self.request.GET.get("next", None)
-        if next_ is not None:
-            return next_
-
-        return reverse("sl_dash")
+        return safe_next_url(self.request, reverse("sl_dash"))
 
     def generate_logs(self, is_new, form, rtsqa_formset):
 

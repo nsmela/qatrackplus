@@ -30,6 +30,7 @@ from listable.views import (
 from qatrack.attachments.views import listable_attachment_tags
 from qatrack.qa import models
 from qatrack.qa.models import visible_groups_for
+from qatrack.qatrack_core.utils import safe_next_url
 from qatrack.service_log import models as sl_models
 from qatrack.units.models import Unit
 
@@ -170,11 +171,7 @@ class BaseEditTestListInstance(TestListInstanceMixin, UpdateView):
         raise NotImplementedError
 
     def get_success_url(self):
-        next_ = self.request.GET.get("next", None)
-        if next_ is not None:
-            return next_
-
-        return reverse("unreviewed")
+        return safe_next_url(self.request, reverse("unreviewed"))
 
 
 class VisibilityExemptionMixin:

@@ -54,6 +54,7 @@ from qatrack.qatrack_core.dates import (
 )
 from qatrack.qatrack_core.serializers import QATrackJSONEncoder
 from qatrack.qatrack_core.templatetags.qatrack_tags import filesizeformat
+from qatrack.qatrack_core.utils import safe_next_url
 from qatrack.service_log import models as sl_models
 from qatrack.units.models import Site, Unit
 
@@ -1534,7 +1535,7 @@ class PerformQA(PermissionRequiredMixin, CreateView):
     def get_success_url(self):
         """Redirect user to previous page they were on if possible"""
 
-        next_ = self.request.GET.get("next", None)
+        next_ = safe_next_url(self.request)
         if next_ is not None:
             return next_
 
