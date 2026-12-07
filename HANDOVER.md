@@ -2,36 +2,54 @@
 
 > **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
 
-Chores. `develop` has moved on several of these, so the first job is to re-check and close what is done.
+Status on 2026-12-07: **the work on this branch is done and reviewed; it waits for a human to read the diff.** Three commits on top of upstream `develop` (`bb4c272f1`). Each was written by one thread and checked by a separate review thread; the review's required changes are applied.
 
-## Issues
+Checked on this branch: `uv run pytest -m "not selenium" -n 4` gives 1895 tests, 0 failures, 0 errors, 8 skipped; `uv run pre-commit run --all-files` passes all 8 hooks; `uv run deptry .` reports no issues; `uv lock --check` passes; `requirements/dev.txt` matches its `uv export` command.
 
-### #745 django-upgrade should not run on every commit
-- Proven on `develop`: the `django-upgrade` hook still runs at the default stage (`.pre-commit-config.yaml:20-26`); a `django-check` hook was added.
-- Resolve: add `stages: [manual]` to the hook (or remove it). One-line change.
+## What is on this branch
 
-### #786 Fix deptry findings and add a deptry hook
-- Proven: no `deptry` anywhere in `.pre-commit-config.yaml` or `pyproject.toml`.
-- Resolve: `uv run deptry .`, then a `[tool.deptry]` section that fixes real findings and ignores the justified ones (Django apps referenced only by string in `INSTALLED_APPS` will show as unused), then add the hook. Expect 100+ findings; keep dependency *changes* out of this PR if they are not trivial (open PRs #870 and #871 already change dependencies; check for overlap).
+### #745 django-upgrade should not run on every commit — fixed (`Fixes #745`)
+- `.pre-commit-config.yaml`: the hook has `stages: [manual]` and a comment with the command that runs it (`uv run pre-commit run --hook-stage manual django-upgrade --all-files`). The pull request template no longer lists it.
+- Proven with pre-commit 4.6.0 (the version CI pins): `run --all-files` no longer lists "Django Version Check"; the manual command runs it and passes.
+- Kept as a manual hook, not removed, so its `--target-version` setting is ready for the next Django LTS move.
 
-### #846 Test coverage for the media permission check — probably done
-- On `develop`, `qatrack/qatrack_core/tests/test_checks.py` now references `check_media_folder_permissions` (it did not on `master`). Compare its cases with the three branches the issue lists (non-writable `MEDIA_ROOT`, parent can create, hint text). Add only what is missing, or ask for the issue to be closed.
+### #848 follow-ups from the PR #840 doc review — partly done (`Refs #848`)
+- Commit corrects three stale statements: an `AGENTS.md` paragraph about flake8/yapf/isort pins that no longer exist, the `Makefile` help text for `test`, and a docstring in `test_numpy_compat.py` that named `setup.cfg`.
+- Already done on `develop` before this branch: `setup.cfg` and `runtests.sh` removed, `Makefile` version, fr_CA `.mo` files, `help` target, test `__init__.py` files, Docker HTTP smoke test.
+- Still open, each needs a maintainer decision and belongs in its own issue: `requirements/win-mssql.txt`, the docs-impact and annual-review workflows, `docs/common_issues/`, issue templates, Docker-tagged tests, `Makefile` target naming.
 
-### #848 Follow-ups from the PR #840 doc review — partly done
-- On `develop`, `setup.cfg` and `runtests.sh` are gone from the repo root, but `AGENTS.md` still describes `runtests.sh` (layout listing and "Running the tests"). Fix that text. Then go through the issue's remaining items one by one (version drift between `Makefile` and `requirements/dev.txt`; the feature ideas should be split into their own issues).
+### #786 deptry — mostly done (`Refs #786`)
+- deptry 0.25.1 in the dev group, a `[tool.deptry]` section, a local pre-commit hook (`uv run deptry .`, under 1 s), and one line each in `AGENTS.md`, `CONTRIBUTING.md` and the developer guide.
+- 157 findings before, 0 after. `imageio` and `six` are now direct runtime dependencies and `tinycss2` is in the dev group, all at the versions already locked: `uv export --no-dev --all-extras` is identical before and after, so no site installs anything different and no release note is needed.
+- Every ignore has its reason next to it in `pyproject.toml`. The review confirmed each one against the code and confirmed the check still fails on an undeclared and on a transitive-only import.
+- **Decisions left for a maintainer** (what remains of #786):
+  - `django-crispy-forms`, `openpyxl`, `xlrd`: not imported by QATrack+ and required by nothing else. Removing them uninstalls them; `openpyxl`/`xlrd` may be used by sites' calculation procedures through pandas. `django-crispy-forms` is the cleanest removal.
+  - `django-picklefield`, `reportlab`, `requests`, `urllib3`: required by other dependencies; removing the lines changes nothing installed.
+  - `beautifulsoup4` is pynliner's version pin (`==4.9.3`); keep.
+  - `six`: used on 4 lines in `qatrack/form_utils/` (`six.text_type`, `six.iteritems`). The review recommends replacing them with `str`/`.items()` and dropping the dependency. Not done here because it is a code change; do it as a follow-up.
+  - `qatrack/middleware/profiler.py` is Python 2 dead code (imports `hotshot`, no setting enables it). Delete it and its `.coveragerc` line in a follow-up, then drop the `hotshot` ignore.
+  - Optional tightening: test tools (`pytest`, `selenium`, `freezegun`, `tinycss2`) are ignored for DEP004 by package, so production code importing them would pass. A second hook closes the gap: `uv run deptry . --extend-exclude .*/tests/ --extend-exclude conftest\.py --ignore DEP001,DEP002,DEP003 --per-rule-ignores DEP004=debug_toolbar`.
+- Overlap: open PRs #870 and #871 remove dependencies. #871 drops `markdown`, which DRF's browsable API imports (`rest_framework/compat.py`); say so on that PR.
+- Not checked: deptry with the ldap or mysql extras installed (they would not build here), or on Windows.
 
-### #747 Ruff format, whitespace hooks
-- Proven: no `ruff-format`, `trailing-whitespace` or `end-of-file-fixer` hooks.
-- **Decision needed**: timing of the one bulk `ruff format` commit, since it conflicts with every open PR. Do it as its own PR, last, right after the open PRs merge; add the commit to `.git-blame-ignore-revs`.
+## Not on this branch
+
+### #846 test coverage for the media permission check — already covered, ask to close
+- `qatrack/qatrack_core/tests/test_checks.py` on `develop` covers all four items of the issue (`test_media_root_not_writable`, `test_parent_not_writable_for_missing_dir`, `test_media_root_is_file_not_directory`, `test_writable_parent_with_no_uploads_directory`); `check_media_folder_permissions` has no missed lines or branches.
+- Two differences from the issue's wording, by design: the hint no longer contains `$USER` or `chmod -R 775` (it names the real user and uses 2775/664), and a non-directory `MEDIA_ROOT` gives the same E001 error.
+- Optional one-liner if the maintainer wants the `chown` command asserted: `assert 'sudo chown -R ' in errors[0].hint` in `test_media_root_not_writable`.
+
+### #747 ruff format and whitespace hooks — decision needed
+- No `ruff-format`, `trailing-whitespace` or `end-of-file-fixer` hooks. The one bulk format commit conflicts with every open PR. Do it as its own PR, last, right after the open PRs merge, and add the commit to `.git-blame-ignore-revs`.
 
 ### #759 diff-cover — recommend closing
 - The maintainer prefers the bulk fix in #747. Nothing to code.
 
 ### #750 Selenium testing in CI — probably done
-- `develop` has a `selenium-tests` job (`.github/workflows/ci.yml:1557`, from #867). Verify it runs and ask for the issue to be closed. Not part of this PR.
+- `develop` has a `selenium-tests` job in `.github/workflows/ci.yml` (from #867). Verify it runs and ask for the issue to be closed.
 
-## Order
-#745, #848 text, #846 gap (one PR). #786 as a second PR. #747 last and alone.
+## Suggested pull requests
+One PR for #745 and the #848 commit; a second for #786. Both are on this branch, so split by cherry-pick if two PRs are wanted.
 
 ## Ground rules for whoever picks this up
 
