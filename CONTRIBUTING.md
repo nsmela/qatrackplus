@@ -154,6 +154,7 @@ Please attempt your best effort at these guidelines, but don't be afraid if you 
   ```bash
   uv run ruff check .                 # lint
   uv run ruff format <files you changed>   # auto-format
+  uv run deptry .                     # imports vs. declared dependencies
   ```
   Repo-wide `ruff format` hasn't been applied yet, so don't run it across the
   whole codebase — that would surface a large, unrelated reformatting diff.

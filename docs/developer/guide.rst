@@ -460,6 +460,10 @@ code:
 
         uv run ruff format path/to/the/file/you/changed.py
 
+``uv run deptry .`` checks that the packages QATrack+ imports and the ones
+``pyproject.toml`` declares agree; its exceptions, each with its reason, are under
+``[tool.deptry]``.
+
 ``uv run pre-commit run --all-files`` before opening a pull request runs what CI
 runs.
 

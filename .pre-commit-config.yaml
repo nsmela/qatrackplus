@@ -36,3 +36,15 @@ repos:
         language: system
         pass_filenames: false
         types_or: [python, html] # only trigger on Python or template changes
+
+-   repo: local
+    hooks:
+    -   id: deptry
+        name: Check Dependencies (deptry)
+        # Checks imports against pyproject.toml; configured under [tool.deptry].
+        # Run through uv, as django-check is, so CI's `uvx pre-commit` finds it.
+        entry: uv run deptry .
+        language: system
+        pass_filenames: false
+        # deptry scans the whole tree, so run it when an import or the manifest changes
+        files: (\.py|^pyproject\.toml|^uv\.lock)$

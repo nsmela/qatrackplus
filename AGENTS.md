@@ -189,6 +189,7 @@ with no further setup. See [Running the tests](#running-the-tests) for
 
 ```bash
 uv run ruff check .          # lint
+uv run deptry .              # imports vs. declared dependencies
 ```
 
 Repo-wide `ruff format` hasn't been applied yet, so running it across the
@@ -196,7 +197,7 @@ whole codebase will surface a large, unrelated reformatting diff — scope
 `ruff format` to just the files you actually changed instead of running it
 repo-wide.
 
-Configuration lives in `pyproject.toml` under `[tool.ruff]`.  
+Configuration lives in `pyproject.toml` under `[tool.ruff]` and `[tool.deptry]`.  
 Line length is **120 characters**. Quote style is **single quotes**.  
 Import ordering is enforced (`ruff` rule set `I`).
 

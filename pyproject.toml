@@ -95,6 +95,12 @@ dependencies = [
     "weasyprint>=65.0,<66.0",
     "xlrd>=2.0.1,<3.0",
     "XlsxWriter>=1.3.7,<4.0",
+    # Imported directly by QATrack+ (qatrack/attachments/utils.py and
+    # qatrack/form_utils/) but until now only installed as other packages'
+    # dependencies: imageio through pylinac -> scikit-image, six through
+    # python-dateutil and html5lib. The floors are the versions already locked.
+    "imageio>=2.37.3,<3.0",
+    "six>=1.17.0,<2.0",
     "django-recurrence>=1.11.0",
     "django-sql-explorer>=5.3",
     # 24.10.0 is the first release with a TargetVersion for every interpreter
@@ -204,6 +210,10 @@ dev = [
     "ipdb",
     "ipython",
     "ruff",
+    "deptry>=0.25.1",
+    # Imported by the CSS tests; arrives at runtime through weasyprint, declared
+    # here so the tests do not depend on weasyprint keeping it.
+    "tinycss2>=1.5.1",
     # Documentation
     "Jinja2==3.1.2",
     "Sphinx==7.4.7",
@@ -251,3 +261,89 @@ ignore = [
 
 [tool.ruff.format]
 quote-style = "single"
+
+[tool.deptry]
+# `uv run deptry .` checks that what QATrack+ imports and what pyproject.toml
+# declares agree (#786). It runs as a pre-commit hook. Every ignore below is for
+# a named package and says why; add a new one the same way rather than
+# excluding files.
+
+[tool.deptry.package_module_name_map]
+# Not installed by a plain `uv sync`, so deptry cannot read the module name.
+"python-ldap" = "ldap"
+
+[tool.deptry.per_rule_ignores]
+# DEP001: imported, but not declared.
+DEP001 = [
+    # Legacy South migrations (*/south_migrations/), kept for history; Django never loads them.
+    "south",
+    # Optional thumbnail backends in qatrack/form_utils/widgets.py, tried inside try/except ImportError.
+    "sorl",
+    "easy_thumbnails",
+    # Python 2 profiler, imported only by qatrack/middleware/profiler.py, which no
+    # setting enables. Removing that module is a code change, not a manifest one.
+    "hotshot",
+    # Used only by the migrate_accel management command; comes with mssql-django (mssql extra).
+    "pyodbc",
+]
+# DEP002: declared, but not imported by QATrack+'s own code.
+DEP002 = [
+    # Django apps, log handlers and servers named by string in settings.py,
+    # templates or deploy/, never imported.
+    "concurrent-log-handler",
+    "django-extensions",
+    "django-sql-explorer",
+    "django-widget-tweaks",
+    "gunicorn",
+    # Optional features of other dependencies that QATrack+ relies on:
+    # DRF's OpenAPI schema (qatrack/api/urls.py) and browsable API, django-q2's
+    # qmonitor (wcwidth is a version pin for its bug), and pynliner's html5lib
+    # parser under mod_wsgi (beautifulsoup4 is the version pin for pynliner).
+    "uritemplate",
+    "inflection",
+    "markdown",
+    "blessed",
+    "wcwidth",
+    "html5lib",
+    "beautifulsoup4",
+    # Optional extras: database drivers, LDAP / Active Directory and Windows.
+    "mysqlclient",
+    "psycopg",
+    "mssql-django",
+    "django-auth-ldap",
+    "pyreadline",
+    "pywin32",
+    # Calculation procedures are stored in the database and run with exec(), so
+    # they can import any installed package; pylinac is the documented example
+    # (docs/tutorials/pylinac/). Removing one of these can break a site's tests.
+    "pylinac",
+    # Not imported by QATrack+, but required by another dependency (django-q2,
+    # pylinac, django-sql-explorer and django-auth-adfs, requests). Removing
+    # one of these lines changes nothing that gets installed.
+    "django-picklefield",
+    "reportlab",
+    "requests",
+    "urllib3",
+    # Not imported by QATrack+ and required by nothing else, so removing one
+    # uninstalls it. Sites' calculation procedures may import them (openpyxl
+    # and xlrd are pandas' Excel readers), so whether to remove any is a
+    # maintainer's decision (#786, and see #870 and #871).
+    "django-crispy-forms",
+    "openpyxl",
+    "xlrd",
+]
+# DEP003: imported, but only installed as another package's dependency.
+DEP003 = [
+    # As DEP001 above: present only when the mssql extra is installed.
+    "pyodbc",
+]
+# DEP004: dev-group package imported outside the dev group.
+DEP004 = [
+    # Test tools, imported only by */tests/ and conftest.py.
+    "pytest",
+    "selenium",
+    "freezegun",
+    "tinycss2",
+    # Imported by qatrack/urls.py only when settings.DEBUG_TOOLBAR is on.
+    "debug_toolbar",
+]
