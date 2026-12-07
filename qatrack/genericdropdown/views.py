@@ -1,6 +1,7 @@
 from django.contrib.contenttypes.models import ContentType
 from django.http import Http404, HttpResponse, HttpResponseForbidden
-from django.utils.html import format_html, format_html_join
+from django.utils.html import format_html_join
+from django.utils.safestring import mark_safe
 
 # The only lists this view gives out: the test lists and cycles a unit can be assigned
 # (UnitTestCollection.content_type). It used to answer for any model.
@@ -30,5 +31,5 @@ def updateCombo(request, id=None):
     if use_name:
         a = a.order_by("name")
     # names are typed in by users: escaped like any other text on the page
-    out = format_html("<option></option>") + format_html_join("", "<option value='{}'>{}", ((b.id, b) for b in a))
+    out = mark_safe("<option></option>") + format_html_join("", "<option value='{}'>{}", ((b.id, b) for b in a))
     return HttpResponse(out)

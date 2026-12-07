@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import PermissionRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
-from django.http import JsonResponse
+from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import HttpResponse
 from django.urls import reverse, reverse_lazy
 from django.utils.translation import gettext as _
@@ -300,6 +300,11 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
         messages.success(self.request, msg)
 
     def form_valid(self, form):
+        if 'cancel' in self.request.POST:
+            # A Cancel button never copies, whatever else was posted with it (the
+            # pages' own Cancel is a link; this guards an older page or a crafted post).
+            messages.info(self.request, _("Copy references & tolerances cancelled"))
+            return HttpResponseRedirect(self.get_success_url())
         stage = self.request.POST.get('stage')
         if stage == '1':
             return self.render_to_response(self.get_context_data(form=form))

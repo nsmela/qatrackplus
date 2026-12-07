@@ -1,10 +1,12 @@
 {% extends "site_base.html" %}
 {% comment %}
 Classic mode (settings.QC_ADMIN_CLASSIC): Copy References & Tolerances (CopyReferencesTolerancesView).
-Restored as it was before the QC admin redesign; card mode uses the page of the
-same name outside classic/.
+Restored from before the QC admin redesign, with two safety changes: the confirmation
+lists what will change (dest_source_utis, as the card page does), and only the Confirm
+button posts confirm=Confirm. Cancel is a link back to the list, so it can never copy
+(the old page posted confirm with every button, so its Cancel copied too).
 {% endcomment %}
-{% load i18n %}
+{% load i18n qa_tags %}
 
 {% block head_title %}{{ title }}{% endblock %}
 
@@ -15,22 +17,48 @@ same name outside classic/.
 
 <form method="post">
   {% csrf_token %}
-  {{ form.as_p }}
-  
+  {# form.as_p without the hidden stage and confirm fields: the page sets those itself #}
+  {{ form.non_field_errors }}
+  {% for field in form.visible_fields %}
+    {{ field.errors }}
+    <p>{{ field.label_tag }} {{ field }}{% if field.help_text %} <span class="helptext">{{ field.help_text }}</span>{% endif %}</p>
+  {% endfor %}
+
   {% if dest_source_utis %}
+    <table class="table table-condensed" id="copy-preview">
+      <thead>
+        <tr>
+          <th>{% trans "Test" %}</th>
+          <th>{% blocktrans with unit=dest_unit %}{{ unit }} Current Reference{% endblocktrans %}</th>
+          <th>{% blocktrans with unit=dest_unit %}{{ unit }} Current Tolerance{% endblocktrans %}</th>
+          <th>{% trans "New Reference" %}</th>
+          <th>{% trans "New Tolerance" %}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for dest, source in dest_source_utis %}
+          <tr>
+            <td>{{ dest.test }}</td>
+            <td>{% if dest.reference %}{{ dest.reference|reference_display:dest.test }}{% else %}<em>--</em>{% endif %}</td>
+            <td>{% firstof dest.tolerance "--" %}</td>
+            <td>{% if source.reference %}{{ source.reference|reference_display:source.test }}{% else %}<em>--</em>{% endif %}</td>
+            <td>{% firstof source.tolerance "--" %}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
     <input type="hidden" name="stage" value="2">
-    <input type="hidden" name="confirm" value="Confirm">
   {% else %}
     <input type="hidden" name="stage" value="1">
   {% endif %}
-  
+
   <div class="submit-row">
     {% if dest_source_utis %}
-      <input type="submit" value="{% trans 'Confirm' %}" class="default" />
-      <input type="submit" name="cancel" value="{% trans 'Cancel' %}" />
+      <button type="submit" name="confirm" value="Confirm" class="default">{% trans 'Confirm' %}</button>
+      <a href="{% url 'admin:qa_unittestinfo_changelist' %}">{% trans 'Cancel' %}</a>
     {% else %}
       <input type="submit" value="{% trans 'Preview' %}" class="default" />
     {% endif %}
   </div>
 </form>
-{% endblock %} 
+{% endblock %}
