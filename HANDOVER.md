@@ -1,5 +1,7 @@
 # Handover: batch 6 — service log: template test lists vs unit test collections (#900)
 
+> **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
+
 One issue, medium size, **blocked on a design decision**.
 
 ## Issue #900
