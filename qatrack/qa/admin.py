@@ -177,6 +177,11 @@ class QCAdminDesignMixin:
         # without it (a crafted post, or a form that only carries its CSRF token) goes
         # back to the confirmation page instead of deleting.
         if request.method == "POST" and request.POST.get("post") != "yes":
+            self.message_user(
+                request,
+                _("Nothing was deleted. To delete it, use the button on this page."),
+                level=messages.WARNING,
+            )
             return HttpResponseRedirect(request.get_full_path())
         return super().delete_view(request, object_id, extra_context=extra_context)
 

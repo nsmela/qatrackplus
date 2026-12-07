@@ -291,9 +291,11 @@ class DeleteChecks(NegativePathsBase):
             for data in ({}, {'post': ''}, {'post': 'no'}, {'post': 'YES'}, {'other': 'field'}, drawn):
                 with self.subTest(model=model.__name__, data=data):
                     resp = self.client.post(url, data)
-                    # back to the confirmation page
+                    # back to the confirmation page, which says why
                     self.assertEqual(resp.status_code, 302)
                     self.assertEqual(resp['Location'], url)
+                    page = self.client.get(url)
+                    self.assertContains(page, 'Nothing was deleted.')
         self.assertUnchanged(before)
 
     def test_an_unconfirmed_post_to_a_popup_goes_back_once_and_stays_a_popup(self):
