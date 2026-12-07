@@ -24,6 +24,9 @@ repos:
         name: Django Version Check
         args: [--target-version, "4.2"]
         exclude: qatrack/settings\.py
+        # Only needed when moving to a new Django version, so not on every commit (#745):
+        # uv run pre-commit run --hook-stage manual django-upgrade --all-files
+        stages: [manual]
 
 -   repo: local
     hooks:
