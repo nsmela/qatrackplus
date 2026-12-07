@@ -1,5 +1,7 @@
 # Handover: batch 8 — duplicate user accounts (#772, then #788)
 
+> **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
+
 Two linked issues; #788 depends on #772. #772 is milestone 5.0, #788 is 4.1, so confirm the target release first.
 
 ## Issues
