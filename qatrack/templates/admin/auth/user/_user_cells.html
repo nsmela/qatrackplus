@@ -1,0 +1,10 @@
+{% load i18n static admin_urls %}
+<td><a href="{% url opts|admin_urlname:'change' user.pk %}">{{ user.username }}</a></td>
+<td>{{ user.pk }}</td>
+<td>{{ user.get_full_name|default:"-" }}</td>
+<td>{{ user.email|default:"-" }}</td>
+<td><img src="{% static 'admin/img/icon-' %}{{ user.is_active|yesno:'yes,no' }}.svg" alt="{{ user.is_active|yesno }}"></td>
+<td><img src="{% static 'admin/img/icon-' %}{{ user.is_staff|yesno:'yes,no' }}.svg" alt="{{ user.is_staff|yesno }}"></td>
+<td><img src="{% static 'admin/img/icon-' %}{{ user.is_superuser|yesno:'yes,no' }}.svg" alt="{{ user.is_superuser|yesno }}"></td>
+<td>{{ user.last_login|default_if_none:_("Never") }}</td>
+<td>{{ user.date_joined }}</td>

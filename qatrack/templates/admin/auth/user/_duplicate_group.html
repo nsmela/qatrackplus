@@ -1,0 +1,23 @@
+{% load i18n %}
+<div class="module">
+  <table style="width: 100%">
+    <thead>
+      <tr>
+        {% include "admin/auth/user/_user_header.html" %}
+        <th scope="col">{% trans "Merge this account into" %}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for user, others in group %}
+        <tr>
+          {% include "admin/auth/user/_user_cells.html" %}
+          <td>
+            {% for other, url in others %}
+              <a href="{{ url }}" class="merge-link">{{ other.username }}</a>{% if not forloop.last %}, {% endif %}
+            {% endfor %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

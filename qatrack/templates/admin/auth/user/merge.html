@@ -1,0 +1,205 @@
+{% extends "admin/base_site.html" %}
+{% load i18n static admin_urls %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" type="text/css" href="{% static "admin/css/forms.css" %}" />
+  <style>
+    /* usernames can differ only in letter case, so don't let the admin's upper-casing hide it */
+    .keep-case { text-transform: none !important; }
+  </style>
+{% endblock %}
+
+{% block bodyclass %}{{ block.super }} app-{{ opts.app_label }} model-{{ opts.model_name }}{% endblock %}
+
+{% block breadcrumbs %}{% include "admin/auth/user/_merge_breadcrumbs.html" %}{% endblock %}
+
+{% block content %}
+<div id="content-main">
+
+  {% if form.errors %}
+    <p class="errornote">{% trans "These accounts can't be merged." %}</p>
+    <ul class="errorlist">
+      {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+      {% for field in form %}{% for error in field.errors %}<li>{{ field.label }}: {{ error }}</li>{% endfor %}{% endfor %}
+    </ul>
+  {% endif %}
+
+  {% if keep or duplicate %}
+    <div class="module">
+      <table style="width: 100%">
+        <caption>{% trans "Accounts" %}</caption>
+        <thead>
+          <tr><th scope="col"></th>{% include "admin/auth/user/_user_header.html" %}</tr>
+        </thead>
+        <tbody>
+          {% if keep %}
+            <tr><th scope="row">{% trans "Keep" %}</th>{% include "admin/auth/user/_user_cells.html" with user=keep %}</tr>
+          {% endif %}
+          {% if duplicate %}
+            <tr><th scope="row">{% if done %}{% trans "Merged away" %}{% else %}{% trans "Duplicate" %}{% endif %}</th>{% include "admin/auth/user/_user_cells.html" with user=duplicate %}</tr>
+          {% endif %}
+        </tbody>
+      </table>
+    </div>
+    {% if swap_url and not done %}
+      <p><a href="{{ swap_url }}">{% trans "Keep the other account instead" %}</a></p>
+    {% endif %}
+  {% endif %}
+
+  {% if result %}
+    {% if done %}
+      <p>
+        {% blocktrans trimmed with old=result.old_username keep=keep.username new=result.new_username %}
+          {{ old }} has been merged into {{ keep }}. The duplicate account is now inactive and named {{ new }}.
+        {% endblocktrans %}
+      </p>
+    {% elif nothing_to_do %}
+      <p>
+        {% blocktrans trimmed with dup=duplicate.username %}
+          Nothing to do: nothing refers to {{ dup }}, and it is already inactive and renamed.
+        {% endblocktrans %}
+      </p>
+    {% else %}
+      <p>
+        {% blocktrans trimmed with dup=duplicate.username keep=keep.username %}
+          Merging moves everything {{ dup }} owns to {{ keep }}, then deactivates and renames {{ dup }}.
+          Nothing has been changed yet: this is what the merge would do.
+        {% endblocktrans %}
+      </p>
+    {% endif %}
+
+    {% if not nothing_to_do %}
+      <div class="module">
+        <table style="width: 100%">
+          <caption>{% if done %}{% trans "Rows moved to the kept account" %}{% else %}{% trans "Rows to move to the kept account" %}{% endif %}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{% trans "What" %}</th>
+              <th scope="col">{% trans "Field" %}</th>
+              <th scope="col">{% if done %}{% trans "Moved" %}{% else %}{% trans "To move" %}{% endif %}</th>
+              <th scope="col">{% trans "Left with the duplicate" %}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for c in counts %}
+              <tr>
+                <td>{{ c.description }}</td>
+                <td><code>{{ c.count.label }}.{{ c.count.field }}</code></td>
+                <td>{{ c.count.moved }}</td>
+                <td>{{ c.count.left }}</td>
+              </tr>
+            {% empty %}
+              <tr><td colspan="4">{% trans "Nothing refers to the duplicate account." %}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if counts %}
+        <p class="help">
+          {% blocktrans trimmed %}
+            "Left with the duplicate" counts rows the kept account already has, such as membership
+            of the same group. The kept account's row stays and the duplicate keeps its own.
+          {% endblocktrans %}
+        </p>
+      {% endif %}
+
+      {% if not_moved %}
+        <div class="module">
+          <table style="width: 100%">
+            <caption>{% trans "Not moved" %}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{% trans "What" %}</th>
+                <th scope="col">{% trans "Field" %}</th>
+                <th scope="col">{% trans "Rows" %}</th>
+                <th scope="col">{% trans "Why" %}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for c, reason in not_moved %}
+                <tr>
+                  <td>{{ c.description }}</td>
+                  <td><code>{{ c.count.label }}.{{ c.count.field }}</code></td>
+                  <td>{{ c.count.count }}</td>
+                  <td>{{ reason }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% endif %}
+
+      <div class="module">
+        <table style="width: 100%">
+          <caption class="keep-case">{% if done %}{% blocktrans with keep=keep.username %}What {{ keep }} gained{% endblocktrans %}{% else %}{% blocktrans with keep=keep.username %}What {{ keep }} would gain{% endblocktrans %}{% endif %}</caption>
+          <tbody>
+            <tr>
+              <th scope="row">{% trans "Groups" %}</th>
+              <td>{{ result.groups_gained|join:", "|default:_("None") }}</td>
+            </tr>
+            <tr>
+              <th scope="row">{% trans "Permissions" %}</th>
+              <td>{{ result.permissions_gained|join:", "|default:_("None") }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {% if renamed %}
+        <p>
+          {% if done %}
+            {% blocktrans trimmed with old=result.old_username new=result.new_username %}
+              The duplicate was renamed from {{ old }} to {{ new }}, so its username is free for the kept account.
+            {% endblocktrans %}
+          {% else %}
+            {% blocktrans trimmed with old=result.old_username new=result.new_username %}
+              The duplicate would be renamed from {{ old }} to {{ new }}, so its username is free for the kept account.
+            {% endblocktrans %}
+          {% endif %}
+        </p>
+      {% endif %}
+
+      {% if flags_not_copied %}
+        <ul class="messagelist">
+          <li class="warning">
+            {% blocktrans trimmed with dup=duplicate.username keep=keep.username %}
+              {{ dup }} is staff or superuser and {{ keep }} is not. Staff and superuser flags are not
+              copied; set them on {{ keep }} by hand if that is what you want.
+            {% endblocktrans %}
+          </li>
+        </ul>
+      {% endif %}
+    {% endif %}
+
+    {% if done %}
+      <p>
+        {% blocktrans trimmed with keep=keep.username %}
+          If the directory's username for this person is not {{ keep }} in some letter case, rename {{ keep }}
+          to the directory's username so they sign in to it.
+        {% endblocktrans %}
+        <a href="{% url opts|admin_urlname:'change' keep.pk %}">{% blocktrans with keep=keep.username %}Edit {{ keep }}{% endblocktrans %}</a>
+      </p>
+      <p><a href="{{ duplicates_url }}">{% trans "Back to duplicate accounts" %}</a></p>
+    {% elif not nothing_to_do %}
+      <ul class="messagelist">
+        <li class="warning">
+          {% blocktrans trimmed %}
+            Back up your database before merging. The duplicate is kept, not deleted, but the merge
+            can't be undone with a single step.
+          {% endblocktrans %}
+        </li>
+      </ul>
+      <form method="post" action="{% url 'admin:accounts_user_merge' %}">{% csrf_token %}
+        {{ form.keep }}{{ form.duplicate }}
+        <div class="submit-row">
+          <input type="submit" class="default keep-case" value="{% blocktrans with dup=duplicate.username keep=keep.username %}Merge {{ dup }} into {{ keep }}{% endblocktrans %}">
+          <a href="{{ duplicates_url }}" class="closelink">{% trans "Cancel" %}</a>
+        </div>
+      </form>
+    {% endif %}
+  {% else %}
+    <p><a href="{{ duplicates_url }}">{% trans "Back to duplicate accounts" %}</a></p>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block bodyclass %}{{ block.super }} app-{{ opts.app_label }} model-{{ opts.model_name }}{% endblock %}
+
+{% block breadcrumbs %}{% include "admin/auth/user/_merge_breadcrumbs.html" with current="duplicates" %}{% endblock %}
+
+{% block content %}
+<div id="content-main">
+  <p>
+    {% blocktrans trimmed %}
+      These accounts might belong to the same person: their usernames differ only in letter
+      case, or they share an email address. Not every match is a duplicate (two people can
+      share a department email, for example), so check each one. To merge an account into
+      another, choose the account to keep in the last column of the account to merge away.
+      You'll see what the merge would do before anything changes.
+    {% endblocktrans %}
+  </p>
+
+  <h2>{% trans "Usernames that differ only in letter case" %}</h2>
+  {% for group in username_groups %}
+    {% include "admin/auth/user/_duplicate_group.html" %}
+  {% empty %}
+    <p>{% trans "No usernames differ only in letter case." %}</p>
+  {% endfor %}
+
+  <h2>{% trans "Accounts sharing an email address" %}</h2>
+  {% for group in email_groups %}
+    {% include "admin/auth/user/_duplicate_group.html" %}
+  {% empty %}
+    <p>{% trans "No accounts share an email address." %}</p>
+  {% endfor %}
+</div>
+{% endblock %}

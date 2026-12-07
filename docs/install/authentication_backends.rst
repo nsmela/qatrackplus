@@ -307,6 +307,26 @@ gives this person a username that is not the kept account's username in some
 letter case (``john.smith`` for ``jsmith``, say), rename the kept account to the
 directory's username, or their next sign-in creates a new account.
 
+You can also find and merge duplicates in the admin, without the command line.
+This needs a **superuser** account, because the kept account gains the
+duplicate's groups and permissions; staff who are not superusers don't see it.
+In the admin, open **Users** and click **Find duplicate accounts**. It lists the
+accounts whose usernames differ only in letter case, and the accounts that share
+an email address, with their names, flags, last sign-in and date joined. Not
+every match is a duplicate (two people can share a department email address), so
+check each one. Next to each account, choose the account to merge it into (or
+tick two users in the user list and choose the *Merge the two selected users*
+action). The next page shows the same dry run as the command, with nothing
+changed yet: both accounts, the rows that would move or stay with the duplicate,
+what is not moved and why, the groups and permissions the kept account would
+gain, the new name of the duplicate and the warning about staff and superuser
+flags. Use *Keep the other account instead* if they are the wrong way round.
+The merge only happens when you press the merge button, and it does exactly what
+the command does. The same warning applies: **back up your database first**.
+The admin refuses to merge into an inactive account (activate it first if it is
+the right one to keep) and won't merge away the account you are signed in with.
+Each merge is recorded in the kept account's history.
+
 Mapping Active Directory Groups to QATrack+ Groups
 --------------------------------------------------
 
