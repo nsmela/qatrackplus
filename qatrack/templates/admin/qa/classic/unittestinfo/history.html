@@ -1,0 +1,43 @@
+{% load i18n %}
+{% comment %}
+Classic mode (settings.QC_ADMIN_CLASSIC): the Unit Test Info page's history table as it
+looked before the QC admin redesign. Rendered by UnitTestInfoAdmin.history, whose
+entries ({change, reference, tolerance}; the last two {before, after, changed}) are the
+same in both modes, so a change reads "before → after" here too, newest first.
+{% endcomment %}
+<div class="module">
+  <table id="change-history">
+    <thead>
+      <tr>
+        <th scope="col">{% trans "Date/time" %}</th>
+        <th scope="col">{% trans "User" %}</th>
+        <th scope="col">{% trans "Reference" %}</th>
+        <th scope="col">{% trans "Tolerance" %}</th>
+        <th scope="col">{% trans "Comment" %}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for entry in history %}
+        <tr>
+          <th scope="row">{{ entry.change.changed }}</th>
+          <td>{{ entry.change.changed_by }}</td>
+          <td>
+            {% if entry.reference.changed %}
+              {{ entry.reference.before }} → {{ entry.reference.after }}
+            {% else %}
+              {{ entry.reference.after }}
+            {% endif %}
+          </td>
+          <td>
+            {% if entry.tolerance.changed %}
+              {{ entry.tolerance.before }} → {{ entry.tolerance.after }}
+            {% else %}
+              {{ entry.tolerance.after }}
+            {% endif %}
+          </td>
+          <td>{{ entry.change.comment }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

@@ -1,0 +1,16 @@
+{% extends "admin/change_list.html" %}
+{% comment %}
+Classic mode (settings.QC_ADMIN_CLASSIC): the Unit Test Info list, with the Copy References & Tolerances link.
+Restored as it was before the QC admin redesign; card mode uses the page of the
+same name outside classic/.
+{% endcomment %}
+{% load i18n %}
+
+{% block object-tools-items %}
+  <li>
+    <a href="{% url 'admin:qa_copy_refs_and_tols' %}" class="addlink">
+      {% trans 'Copy References & Tolerances' %}
+    </a>
+  </li>
+  {{ block.super }}
+{% endblock %} 
