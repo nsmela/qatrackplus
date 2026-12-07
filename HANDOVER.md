@@ -1,5 +1,7 @@
 # Handover: batch 5 — tooling and CI
 
+> **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
+
 Chores. `develop` has moved on several of these, so the first job is to re-check and close what is done.
 
 ## Issues
