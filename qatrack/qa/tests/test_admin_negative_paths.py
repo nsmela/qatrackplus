@@ -200,12 +200,16 @@ class DeleteChecks(NegativePathsBase):
                 self.assertEqual(resp.status_code, 200)
         self.assertUnchanged(before)
 
-    def test_an_empty_post_changes_nothing(self):
+    def test_a_post_without_the_confirmation_goes_back_and_changes_nothing(self):
         before = snapshot()
         for model, obj in self.objects.items():
-            with self.subTest(model=model.__name__):
-                resp = self.client.post(self.delete_url(model, obj), {})
-                self.assertEqual(resp.status_code, 200)
+            url = self.delete_url(model, obj)
+            for data in ({}, {'post': ''}, {'post': 'no'}, {'post': 'YES'}, {'other': 'field'}):
+                with self.subTest(model=model.__name__, data=data):
+                    resp = self.client.post(url, data)
+                    # back to the confirmation page
+                    self.assertEqual(resp.status_code, 302)
+                    self.assertEqual(resp['Location'], url)
         self.assertUnchanged(before)
 
     def test_cancel_is_a_link(self):

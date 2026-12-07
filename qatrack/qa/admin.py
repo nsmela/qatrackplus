@@ -171,6 +171,15 @@ class QCAdminDesignMixin:
         classic = self._qc_classic("readonly_fields")
         return super().get_readonly_fields(request, obj) if classic is QC_SAME_IN_BOTH else classic
 
+    def delete_view(self, request, object_id, extra_context=None):
+        # Django deletes on any POST with a body, whatever it holds. Both designs'
+        # confirmation pages post post=yes from their one submit button, so a POST
+        # without it (a crafted post, or a form that only carries its CSRF token) goes
+        # back to the confirmation page instead of deleting.
+        if request.method == "POST" and request.POST.get("post") != "yes":
+            return HttpResponseRedirect(request.get_full_path())
+        return super().delete_view(request, object_id, extra_context=extra_context)
+
     def get_changelist_instance(self, request):
         cl = super().get_changelist_instance(request)
         classic = qc_admin_classic()
