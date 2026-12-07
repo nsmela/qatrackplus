@@ -89,9 +89,9 @@
                         </div>
                       {% endif %}
                     </td>
-                    <td>{% if reference %}{{ reference }}{% endif %}</td>
+                    <td>{% if reference %}{{ reference|reference_display:test }}{% endif %}</td>
                     <td>
-                      {% tolerance_for_reference tolerance reference %}
+                      {% tolerance_for_reference tolerance reference test %}
                     </td>
                   </tr>
                 {% endfor %}

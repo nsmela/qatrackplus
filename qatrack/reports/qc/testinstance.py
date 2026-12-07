@@ -141,7 +141,7 @@ class TestInstanceDetailsReport(BaseReport):
                 uti.unit.name,
                 uti.unit.site.name if uti.unit.site else "",
                 ti.value_display(),
-                ti.reference.value_display() if ti.reference else "",
+                ti.reference.value_display(uti.test) if ti.reference else "",
                 ti.tolerance.name if ti.tolerance else "",
                 ti.skipped,
                 format_user(ti.created_by),
@@ -213,7 +213,7 @@ class TestInstanceDetailsReport(BaseReport):
             )
             for ti in tis:
                 val = ti.value_display(coerce_numerical=False)
-                ref = ti.reference.value_display() if ti.reference else ''
+                ref = ti.reference.value_display(ti.unit_test_info.test) if ti.reference else ''
                 tol = ti.tolerance.name if ti.tolerance else ''
                 table[date_rows[wc_cache[ti.pk]] + 1][ut_cols[(unit_id, test_id)] + 1] = val
                 table[date_rows[wc_cache[ti.pk]] + 1][ut_cols[(unit_id, test_id)] + 2] = ref

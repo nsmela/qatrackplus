@@ -1,5 +1,6 @@
 from django.contrib.admin.sites import AdminSite
 from django.core import mail
+from django.template.loader import render_to_string
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -438,3 +439,31 @@ class TestQCCompletedNoticeModel:
     def test_str(self):
         n = QCCompletedNotice(pk=1, notification_type=QCCompletedNotice.FOLLOW_UP)
         assert str(n) == "<QCCompletedNotice(1, Follow up notification)>"
+
+
+class TestNotificationEmailReference(TestCase):
+    """The email gives each reference its test, so a Yes/No reads Yes/No.
+
+    Older versions saved Yes/No references on Boolean tests with the numerical
+    type; without the test, those show as 1 or 0.
+    """
+
+    def test_legacy_boolean_reference_reads_yes(self):
+        test = utils.create_test(test_type=models.BOOLEAN)
+        uti = utils.create_unit_test_info(test=test)
+        ref = utils.create_reference(name="1", ref_type=models.NUMERICAL, value=1)
+        tli = utils.create_test_list_instance()
+        ti = utils.create_test_instance(tli, unit_test_info=uti, value=0)
+        ti.reference = ref
+        ti.save()
+        context = {
+            "failing_tests": [ti],
+            "tolerance_tests": [],
+            "test_list_instance": tli,
+            "notice_type": "completed",
+        }
+        html = render_to_string("notification_email.html", context)
+        assert '<td class="value">Yes</td>' in html
+        txt = render_to_string("notification_email.txt", context)
+        assert "Ref.  : Yes" in txt
+        assert txt.startswith("Hello,")

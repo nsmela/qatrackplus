@@ -74,7 +74,7 @@ def reference_tolerance_span(test, ref, tol):
     if not tol:
         title = _("No Tolerance Set")
         if ref:
-            return format_html('<span title="{}">{}</span>', title, ref.value_display())
+            return format_html('<span title="{}">{}</span>', title, ref.value_display(test))
         # Translators: short form of "No Tolerance Set" shown on Perform QC
         return format_html('<span title="{}">{}</span>', title, _("No Tol"))
 
@@ -96,11 +96,11 @@ def reference_tolerance_span(test, ref, tol):
             "tol": tsds["tolerance"],
             "limits": _tolerance_limits(tol),
         }
-        return format_html('<span> <abbr title="{} ">{}</abbr></span>', title, ref.value_display() if ref else "")
+        return format_html('<span> <abbr title="{} ">{}</abbr></span>', title, ref.value_display(test) if ref else "")
 
     # Any other tolerance type, i.e. a Boolean tolerance on a test that isn't Boolean: it has no limits to show
     # (and the tag used to render "None"), so show the reference as when no tolerance is set, naming the tolerance.
-    return format_html('<span title="{}">{}</span>', str(tol), ref.value_display() if ref else "")
+    return format_html('<span title="{}">{}</span>', str(tol), ref.value_display(test) if ref else "")
 
 
 @register.filter

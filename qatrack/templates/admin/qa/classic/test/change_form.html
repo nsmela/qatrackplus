@@ -1,4 +1,5 @@
 {% extends "admin/change_form.html" %}
+{% load qa_tags %}
 {% comment %}
 Classic mode (settings.QC_ADMIN_CLASSIC): the Test page (TestAdmin; its classic Media shows the settings for the chosen type).
 Restored as it was before the QC admin redesign; card mode uses the page of the
@@ -15,7 +16,7 @@ same name outside classic/.
 <h3>Assigned to the following Units:</h3>
 <ul>
     {% for uti in original.unittestinfo_set.all %}
-        <li><a href="{% url 'admin:qa_unittestinfo_change' uti.pk %}">{{ uti.unit }} with Ref={{uti.reference }} &amp; Tolerance = {{uti.tolerance}}</a></li>
+        <li><a href="{% url 'admin:qa_unittestinfo_change' uti.pk %}">{{ uti.unit }} with Ref={{ uti.reference|reference_display:uti.test }} &amp; Tolerance = {{uti.tolerance}}</a></li>
     {% endfor %}
 </ul>
 

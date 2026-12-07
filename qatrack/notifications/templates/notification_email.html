@@ -1,5 +1,6 @@
 {% extends "email/base.html" %}
 {% load comments %}
+{% load qa_tags %}
 {% block title %}Notifications for {{ test_list_instance.test_list.name }}{% endblock %}
 {% block preheader %}Notifications for {{ test_list_instance.test_list.name }}{% endblock %}
 {% block content %}
@@ -85,7 +86,7 @@
         <tr>
           <td class="test">{{test_instance.unit_test_info.test}}</td>
           <td class="value">{{test_instance.value_display}}</td>
-          <td class="value">{{test_instance.reference}}</td>
+          <td class="value">{{ test_instance.reference|reference_display:test_instance.unit_test_info.test }}</td>
           <td class="value">{{test_instance.tolerance}}</td>
         </tr>
         {% if test_instance.comment %}
@@ -119,7 +120,7 @@
         <tr>
           <td class="test">{{test_instance.unit_test_info.test}}</td>
           <td class="value">{{test_instance.value_display}}</td>
-          <td class="value">{{test_instance.reference}}</td>
+          <td class="value">{{ test_instance.reference|reference_display:test_instance.unit_test_info.test }}</td>
           <td class="value">{{test_instance.tolerance}}</td>
         </tr>
         {% if test_instance.comment %}

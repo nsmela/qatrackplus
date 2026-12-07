@@ -9,6 +9,7 @@ from django.utils.translation import gettext as _
 from django_comments.models import Comment
 
 from qatrack.attachments.models import Attachment
+from qatrack.qa import models
 from qatrack.qa.models import Frequency, TestListInstance
 from qatrack.qa.tests import utils
 from qatrack.reports import qc
@@ -545,3 +546,87 @@ class TestAssignedQCDetailsReport(TestCase):
         rep.report_format = "csv"
         context = rep.get_context()
         rep.to_table(context)
+
+
+class TestLegacyBooleanReferenceDisplay(TestCase):
+    """Older versions saved Yes/No references on Boolean tests with the numerical type.
+
+    The reports give each reference its test, so these read Yes/No on their own,
+    without relying on the 0063 migration that retypes them.
+    """
+
+    def setUp(self):
+        self.unit = utils.create_unit(site=USite.objects.create(name="site"))
+        self.test = utils.create_test(name="door interlock", test_type=models.BOOLEAN)
+        tlm = utils.create_test_list_membership(test=self.test)
+        self.utc = utils.create_unit_test_collection(unit=self.unit, test_collection=tlm.test_list)
+        # Yes stored as the number 1 with the numerical type, as older versions did
+        self.ref = utils.create_reference(name="1", ref_type=models.NUMERICAL, value=1)
+        self.uti = models.UnitTestInfo.objects.get(unit=self.unit, test=self.test)
+        self.uti.reference = self.ref
+        self.uti.save()
+        tli = utils.create_test_list_instance(unit_test_collection=self.utc)
+        self.ti = utils.create_test_instance(test_list_instance=tli, unit_test_info=self.uti, value=1)
+        self.ti.reference = self.ref
+        self.ti.save()
+
+    def test_the_reference_alone_still_reads_as_a_number(self):
+        """The fixture really is a legacy reference: without its test it shows 1."""
+        assert self.ref.type == models.NUMERICAL
+        assert self.ref.value_display() == "1"
+
+    def test_test_instance_details_one_per_row(self):
+        rep = qc.TestInstanceDetailsReport(
+            report_opts={'unit_test_info__test': [self.test.pk], 'organization': 'one_per_row'}
+        )
+        rep.report_format = "csv"
+        table = rep.to_table(rep.get_context())
+        rows = [r for r in table if len(r) > 5 and r[1] == self.test.name]
+        assert len(rows) == 1
+        assert rows[0][5] == _("Yes")
+
+    def test_test_instance_details_group_by_unit_test_date(self):
+        rep = qc.TestInstanceDetailsReport(
+            report_opts={'unit_test_info__test': [self.test.pk], 'organization': 'group_by_unit_test_date'}
+        )
+        rep.report_format = "csv"
+        table = rep.to_table(rep.get_context())
+        # a header row, then one row per date; the reference is the cell after the value
+        header = [r for r in table if r and r[0] == "Date"][0]
+        data_rows = table[table.index(header) + 1:]
+        assert len(data_rows) == 1
+        assert header[2] == _("Reference")
+        assert data_rows[0][2] == _("Yes")
+
+    def test_test_list_instance_details_table(self):
+        rep = qc.TestListInstanceDetailsReport(report_opts={'unit_test_collection': [self.utc.pk]})
+        rep.report_format = "csv"
+        table = rep.to_table(rep.get_context())
+        rows = [r for r in table if r and r[0] == self.test.name]
+        assert len(rows) == 1
+        assert rows[0][2] == _("Yes")
+
+    def test_test_list_instance_details_html(self):
+        rep = qc.TestListInstanceDetailsReport(report_opts={'unit_test_collection': [self.utc.pk]})
+        rep.report_format = "pdf"
+        html = rep.to_html()
+        cell = html.split('<td class="review-ref">', 1)[1].split("</td>", 1)[0]
+        assert cell.strip() == _("Yes")
+
+    def test_assigned_qc_details_table(self):
+        rep = qc.AssignedQCDetailsReport(report_opts={'active': True, 'refs_tols': 'both'})
+        rep.report_format = "csv"
+        table = rep.to_table(rep.get_context())
+        rows = [r for r in table if r and r[0] == self.test]
+        assert len(rows) == 1
+        assert rows[0][2] == _("Yes")
+
+    def test_assigned_qc_details_html(self):
+        rep = qc.AssignedQCDetailsReport(report_opts={'active': True, 'refs_tols': 'both'})
+        rep.report_format = "pdf"
+        assert "<td>%s</td>" % _("Yes") in rep.to_html()
+
+    def test_paper_backup_forms_html(self):
+        rep = qc.PaperBackupForms(report_opts={'active': True, 'refs_tols': 'both'})
+        rep.report_format = "pdf"
+        assert "<td>%s</td>" % _("Yes") in rep.to_html()

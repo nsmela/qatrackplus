@@ -156,6 +156,39 @@ class CopyPreviewTests:
             {'Output': COPY_MATCH, 'Flatness': COPY_MATCH, 'Symmetry': COPY_NO_SOURCE},
         )
 
+    def test_legacy_yes_no_destination_is_already_the_same(self):
+        """An older Yes stored with the numerical type matches the source's Boolean Yes.
+
+        The preview says so, and the copy keeps the destination's own Reference row
+        (and who set it and when) with no history entry: a test only changes when
+        the history says so, and every change gets exactly one entry.
+        """
+        door = qa_utils.create_test(name='Door', test_type=models.BOOLEAN)
+        qa_utils.create_test_list_membership(test_list=self.tl, test=door)
+        src = models.UnitTestInfo.objects.get(unit=self.u1, test=door)
+        src.reference = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
+        src.save()
+        dest = models.UnitTestInfo.objects.get(unit=self.u2, test=door)
+        legacy = qa_utils.create_reference(value=1, ref_type=models.NUMERICAL)
+        dest.reference = legacy
+        dest.save()
+
+        rows = self.rows(self.preview())
+        self.assertEqual(rows['Door'][-1], 'Already the same')
+        form = CopyReferencesAndTolerancesForm(self.data)
+        self.assertTrue(form.is_valid(), form.errors)
+        will_change = {row.dest.pk for row in form.plan()[0] if row.status == COPY_CHANGE}
+        resp = self.client.post(self.url, self.confirm_data(self.preview()))
+        self.assertEqual(resp.status_code, 302)
+        dest.refresh_from_db()
+        self.assertEqual(dest.reference_id, legacy.pk)
+        self.assertEqual(models.Reference.objects.get(pk=legacy.pk).type, models.NUMERICAL)
+        self.assertFalse(models.UnitTestInfoChange.objects.filter(unit_test_info=dest).exists())
+        # each test the preview said would change has exactly one entry, and no other test has one
+        self.assertEqual(
+            sorted(models.UnitTestInfoChange.objects.values_list('unit_test_info', flat=True)), sorted(will_change),
+        )
+
     # -- the confirmation can't change the selection that was previewed
 
     def assert_nothing_copied(self):

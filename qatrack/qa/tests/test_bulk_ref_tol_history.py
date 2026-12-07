@@ -24,6 +24,27 @@ def messages_of(resp):
     return [str(m) for m in resp.wsgi_request._messages]
 
 
+def legacy_yes():
+    """A Yes stored with the numerical type, as older versions did, set by someone else.
+
+    Migration 0063 gives most of these the Boolean type; one it skips (a row a
+    non-Boolean test also uses, say) is saved over exactly like any other.
+    """
+    return qa_utils.create_reference(value=1, ref_type=models.NUMERICAL, created_by=create_user(uname='olduser'))
+
+
+def assert_kept(testcase, uti, legacy):
+    """``uti`` still has ``legacy``: same row, type, and who set it and when."""
+    uti.refresh_from_db()
+    testcase.assertEqual(uti.reference_id, legacy.pk)
+    kept = models.Reference.objects.get(pk=legacy.pk)
+    testcase.assertEqual(kept.type, models.NUMERICAL)
+    testcase.assertEqual(kept.value, 1)
+    testcase.assertEqual((kept.created_by.username, kept.modified_by.username), ('olduser', 'olduser'))
+    testcase.assertEqual((kept.created, kept.modified), (legacy.created, legacy.modified))
+    testcase.assertFalse(models.UnitTestInfoChange.objects.filter(unit_test_info=uti).exists())
+
+
 def history_html(client, uti):
     html = client.get(reverse('admin:qa_unittestinfo_change', args=[uti.pk])).content.decode()
     return html[html.index('id="change-history"') : html.index('</table>', html.index('id="change-history"'))]
@@ -259,9 +280,9 @@ class TestSetMultipleHistory(TestCase):
         resp = self.post(tolerance=self.new_tol.pk, reference='')
         self.assertIn('Nothing was changed: every selected test already had these values.', messages_of(resp))
 
-    def test_boolean_legacy_reference_is_repaired_without_history(self):
-        """An older Yes stored with the numerical type becomes a Boolean-typed Yes, as a type fix only."""
-        legacy = qa_utils.create_reference(value=1, ref_type=models.NUMERICAL)
+    def test_boolean_legacy_reference_is_kept_without_history(self):
+        """Yes over an older Yes stored with the numerical type is the same value: nothing changes."""
+        legacy = legacy_yes()
         door = qa_utils.create_unit_test_info(
             unit=self.unit,
             test=qa_utils.create_test(name='Door', test_type=models.BOOLEAN),
@@ -279,11 +300,7 @@ class TestSetMultipleHistory(TestCase):
             },
         )
         self.assertEqual(resp.status_code, 302)
-        door.refresh_from_db()
-        self.assertNotEqual(door.reference_id, legacy.pk)
-        self.assertEqual(door.reference.type, models.BOOLEAN)
-        self.assertEqual(door.reference.value, 1)
-        self.assertFalse(models.UnitTestInfoChange.objects.filter(unit_test_info=door).exists())
+        assert_kept(self, door, legacy)
         self.assertIn('Nothing was changed: every selected test already had these values.', messages_of(resp))
 
 
@@ -318,21 +335,22 @@ class TestSingleSameValue(TestCase):
         self.assertFalse(change.reference_changed)
         self.assertEqual(change.comment, 'Checked again')
 
-    def test_boolean_legacy_reference_is_repaired_without_history(self):
-        legacy = qa_utils.create_reference(value=1, ref_type=models.NUMERICAL)
+    def test_boolean_legacy_reference_is_kept_without_history(self):
+        legacy = legacy_yes()
         door = qa_utils.create_unit_test_info(
             test=qa_utils.create_test(name='Door', test_type=models.BOOLEAN),
             ref=legacy,
         )
+        url = reverse('admin:qa_unittestinfo_change', args=[door.pk])
         resp = self.client.post(
-            reverse('admin:qa_unittestinfo_change', args=[door.pk]),
+            url,
             {'unit': door.unit_id, 'test': door.test_id, 'active': 'on', 'reference_value': '1', 'tolerance': ''},
         )
         self.assertEqual(resp.status_code, 302)
-        door.refresh_from_db()
-        self.assertEqual(door.reference.type, models.BOOLEAN)
-        self.assertEqual(door.reference.value, 1)
-        self.assertFalse(models.UnitTestInfoChange.objects.filter(unit_test_info=door).exists())
+        assert_kept(self, door, legacy)
+        # the page's "Set by" still names whoever set it, not whoever pressed Save
+        form = self.client.get(url).context['adminform'].form
+        self.assertEqual(str(form.fields['reference_set_by'].initial), 'olduser')
 
 
 class TestBuilderDialogBoolean(TestCase):
@@ -357,13 +375,11 @@ class TestBuilderDialogBoolean(TestCase):
         self.assertEqual(models.Reference.objects.count(), refs_before)
         self.assertFalse(models.UnitTestInfoChange.objects.exists())
 
-    def test_legacy_reference_is_repaired_without_history(self):
-        legacy = qa_utils.create_reference(value=1, ref_type=models.NUMERICAL)
+    def test_legacy_reference_is_kept_without_history(self):
+        legacy = legacy_yes()
         uti = qa_utils.create_unit_test_info(test=self.test, ref=legacy)
         self.post(uti, reference_value='1', tolerance='')
-        self.assertEqual(uti.reference.type, models.BOOLEAN)
-        self.assertEqual(uti.reference.value, 1)
-        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+        assert_kept(self, uti, legacy)
 
     def test_changed_value_is_recorded(self):
         uti = qa_utils.create_unit_test_info(
@@ -518,17 +534,30 @@ class TestCopyCases(TestCase):
         self.assertIsNone(other_dest.tolerance)
         self.assertFalse(models.UnitTestInfoChange.objects.filter(unit_test_info=other_dest).exists())
 
-    def test_legacy_boolean_destination_takes_the_sources_boolean_reference(self):
+    def test_legacy_boolean_destination_keeps_its_own_reference(self):
         door = qa_utils.create_test(name='Door', test_type=models.BOOLEAN)
         tl = self.one_test_list(door)
         yes = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
         self.set(self.u1, door, yes)
-        dest = self.set(self.u2, door, qa_utils.create_reference(value=1, ref_type=models.NUMERICAL))
-        # a type fix, not a change of value: counted as matching, no history
+        legacy = legacy_yes()
+        dest = self.set(self.u2, door, legacy)
+        # the same Yes: counted as matching, the destination's row kept, no history
         self.assertEqual(self.copy(tl), (0, 1, 0))
-        dest.refresh_from_db()
-        self.assertEqual(dest.reference, yes)
+        assert_kept(self, dest, legacy)
         self.assertFalse(models.UnitTestInfoChange.objects.exists())
+
+    def test_a_change_without_a_history_entry_copies_nothing(self):
+        """If the history helper ever stopped recording a change the plan made, nothing is copied."""
+        test = qa_utils.create_test(name='Output')
+        tl = self.one_test_list(test)
+        self.set(self.u1, test, qa_utils.create_reference(value=7), self.tol)
+        dest = self.set(self.u2, test)
+        with mock.patch.object(qa_admin, 'record_unit_test_info_change', return_value=None):
+            with self.assertRaises(RuntimeError):
+                self.copy(tl)
+        dest.refresh_from_db()
+        self.assertIsNone(dest.reference)
+        self.assertIsNone(dest.tolerance)
 
     def test_boolean_destination_keeps_its_reference_over_a_legacy_source(self):
         door = qa_utils.create_test(name='Door', test_type=models.BOOLEAN)

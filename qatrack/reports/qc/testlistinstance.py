@@ -358,7 +358,7 @@ class TestListInstanceDetailsReport(BaseReport):
                 row = [
                     ti.unit_test_info.test.name,
                     ti.value_display(coerce_numerical=False),
-                    ti.reference.value_display() if ti.reference else "",
+                    ti.reference.value_display(ti.unit_test_info.test) if ti.reference else "",
                     ti.tolerance.name if ti.tolerance else "",
                 ]
                 if settings.REVIEW_DIFF_COL and not ti.string_value:
