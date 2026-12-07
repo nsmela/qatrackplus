@@ -1623,60 +1623,45 @@ def _builder_row_name(form, kind):
     return _("Sublist %(name)s") % {"name": meta["child_name"]} if meta else None
 
 
-def _renumber_builder_formset(formset, kept):
-    """Keep only the forms in ``kept``, numbered 0, 1, 2… in the same order.
+def _builder_row_removed(formset, form):
+    """True for a row the user removed: Django neither validates nor counts its errors."""
+    return _unsaved_and_deleted(form) or (formset.can_delete and formset._should_delete_form(form))
 
-    The posted data is renumbered with them (each form reads its values by its
-    prefix), so the re-drawn rows, their inputs and TOTAL_FORMS agree, and
-    posting the page again as drawn sends exactly those rows. The forms keep
-    the errors they were already validated with.
+
+def _builder_rows_stale(formset):
+    """True when a posted saved row is no longer in this test list.
+
+    The page was loaded before someone else removed a row (or its test or
+    sublist) from the list, or it was posted with another list's row ids. Django
+    then can't pair the posted saved rows with the list's rows, so the builder
+    would draw (and the user would post again) the wrong ones.
     """
-    pattern = re.compile(r"^%s-\d+-" % re.escape(formset.prefix))
-    old = formset.data
-    data = old.copy()
-    for key in list(data.keys()):
-        if pattern.match(key):
-            del data[key]
-    for index, form in enumerate(kept):
-        old_prefix = form.add_prefix("")
-        new_prefix = "%s-%d-" % (formset.prefix, index)
-        for key in old.keys():
-            if key.startswith(old_prefix):
-                new_key = new_prefix + key[len(old_prefix):]
-                if hasattr(old, "getlist"):
-                    data.setlist(new_key, old.getlist(key))
-                else:
-                    data[new_key] = old[key]
-    data[formset.management_form.add_prefix(forms.formsets.TOTAL_FORM_COUNT)] = str(len(kept))
-
-    formset.data = data
-    for index, form in enumerate(kept):
-        form.data = data
-        form.prefix = formset.add_prefix(index)
-        form._bound_fields_cache = {}
-    formset.forms = kept
-    formset._errors = [form.errors for form in kept]
-    for cached in ("management_form", "_deleted_form_indexes", "_ordering"):
-        formset.__dict__.pop(cached, None)
+    return any(form.instance.pk is None for form in formset.initial_forms)
 
 
 def prepare_builder_formsets_for_redraw(formsets):
-    """Get the Test List builder's formsets ready to be drawn again after a failed save.
+    """List each Test List builder row's errors after a failed save.
 
-    The builder draws a row only for a test or sublist it can find. A posted row
-    whose test or sublist doesn't exist (or wasn't chosen) can't be drawn, so it is
-    dropped from its formset, and the formset's errors say so, naming the row by
-    its position. So are the blank rows the builder never draws (the spare extra
-    form, a new row removed before saving), silently: they would be skipped on
-    save anyway. The other rows' errors are listed with the formset's errors too,
-    each under the row's name (``formset.builder_row_errors``), and the row points
-    at them (``form.builder_error_ids``): the builder's rows have no visible
-    inputs for an error to sit beside.
+    The builder's rows have no visible inputs, so their errors are listed with
+    the formset's errors above the table (``formset.builder_row_errors``), each
+    under the row's name, and the row points at them (``form.builder_error_ids``).
+
+    A row whose test or sublist can't be found (or wasn't chosen) isn't drawn
+    at all (the template only draws rows it has a test or sublist for), so its
+    entry says the row was removed, naming it by its position. Posting the page
+    again leaves it out; Django skips the missing index as a blank row.
+
+    One entry per error, so the page's error count matches what it lists.
+    Removed rows are left out: Django neither validates nor counts them. When
+    the posted saved rows no longer match the list (``formset.builder_stale``),
+    the page says to reload instead of naming rows it can't draw correctly.
+
+    Nothing here changes the formsets, their forms or the posted data.
     """
-    builders = []
-    for formset in formsets:
-        if formset.prefix in BUILDER_FORMSETS and formset.is_bound and formset.management_form.is_valid():
-            builders.append(formset)
+    builders = [
+        formset for formset in formsets
+        if formset.prefix in BUILDER_FORMSETS and formset.is_bound and formset.management_form.is_valid()
+    ]
 
     # positions, as the builder orders its rows: every row that's saved or was
     # filled in and not removed, by its order (one that isn't a number goes last)
@@ -1684,47 +1669,45 @@ def prepare_builder_formsets_for_redraw(formsets):
     for formset in builders:
         initial = formset.initial_form_count()
         for i, form in enumerate(formset.forms):
-            if _posted_delete(form.data, form.prefix) or (i >= initial and not form.has_changed()):
+            if _builder_row_removed(formset, form) or (i >= initial and not form.has_changed()):
                 continue
             order = _int_param(form.data.get(form.add_prefix("order")))
             rows.append((order is None, order or 0, len(rows), form))
     position = {id(form): n for n, (_, _, _, form) in enumerate(sorted(rows, key=lambda r: r[:3]), start=1)}
 
     for formset in builders:
-        kind, field = BUILDER_FORMSETS[formset.prefix]
-        initial = formset.initial_form_count()
-        kept, dropped = [], []
-        for i, form in enumerate(formset.forms):
-            if i >= initial and _builder_row_name(form, kind) is None:
-                if form.errors and id(form) in position:
-                    posted = form.data.get(form.add_prefix(field)) or ""
-                    params = {"row": position[id(form)], "id": posted}
-                    if kind == "test" and posted:
-                        msg = _("Row %(row)s: no test with ID %(id)s could be found, so that row was removed.")
-                    elif kind == "test":
-                        msg = _("Row %(row)s: no test was chosen, so that row was removed.")
-                    elif posted:
-                        msg = _(
-                            "Row %(row)s: no test list with ID %(id)s could be found to use as a sublist, "
-                            "so that row was removed."
-                        )
-                    else:
-                        msg = _("Row %(row)s: no sublist was chosen, so that row was removed.")
-                    dropped.append(msg % params)
-                continue
-            kept.append(form)
-        if len(kept) != len(formset.forms):
-            _renumber_builder_formset(formset, kept)
-        formset.non_form_errors().extend(dropped)
-
+        kind, row_field = BUILDER_FORMSETS[formset.prefix]
         formset.builder_row_errors = []
-        for form in kept:
+        formset.builder_stale = _builder_rows_stale(formset)
+        for form in formset.forms:
             form.builder_error_ids = ""
-            if not form.errors:
+            if formset.builder_stale or not form.errors or _builder_row_removed(formset, form):
                 continue
-            name = _builder_row_name(form, kind) or _("Row %(row)s") % {"row": position.get(id(form), "?")}
-            messages = [_("%(row)s: %(error)s") % {"row": name, "error": e} for e in form.non_field_errors()]
+            row = position.get(id(form), "?")
+            name = _builder_row_name(form, kind)
+            drawn = name is not None
+            messages = []
+            if not drawn:
+                # not drawn: one entry in place of its test or sublist field's error
+                posted = Truncator(form.data.get(form.add_prefix(row_field)) or "").chars(24)
+                params = {"row": row, "id": posted}
+                if kind == "test" and posted:
+                    msg = _("Row %(row)s: no test with ID %(id)s could be found, so that row was removed.")
+                elif kind == "test":
+                    msg = _("Row %(row)s: no test was chosen, so that row was removed.")
+                elif posted:
+                    msg = _(
+                        "Row %(row)s: no test list with ID %(id)s could be found to use as a sublist, "
+                        "so that row was removed."
+                    )
+                else:
+                    msg = _("Row %(row)s: no sublist was chosen, so that row was removed.")
+                messages.append(msg % params)
+                name = _("Row %(row)s") % {"row": row}
+            messages.extend(_("%(row)s: %(error)s") % {"row": name, "error": e} for e in form.non_field_errors())
             for bound_field in form:
+                if not drawn and bound_field.name == row_field:
+                    continue
                 for error in bound_field.errors:
                     messages.append(
                         _("%(row)s (%(field)s): %(error)s") % {
@@ -2987,9 +2970,8 @@ class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserM
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
 
     def get_inline_formsets(self, request, formsets, inline_instances, obj=None):
-        # A failed save is drawn again: the builder's rows must match its formsets,
-        # and each row's errors need a place to show (prepare_builder_formsets_for_redraw).
-        # Before the page's error count, which Django takes after this.
+        # A failed save is drawn again: list each builder row's errors above the
+        # table, where they can be seen (prepare_builder_formsets_for_redraw).
         if request.method == "POST" and not qc_admin_classic():
             prepare_builder_formsets_for_redraw(formsets)
         return super().get_inline_formsets(request, formsets, inline_instances, obj)
