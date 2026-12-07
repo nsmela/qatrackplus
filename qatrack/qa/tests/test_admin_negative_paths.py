@@ -203,30 +203,108 @@ class CopyPermissionChecks(NegativePathsBase):
         self.assertChanged(before, 'qa.UnitTestInfoChange')
 
 
+def browser_post(form):
+    """What a browser would post from ``form`` (a BeautifulSoup <form>) as drawn, without the submit button."""
+    data = {}
+    for el in form.find_all(['input', 'textarea', 'select']):
+        name = el.get('name')
+        if not name or el.get('type') in ('submit', 'button', 'file') or el.has_attr('disabled'):
+            continue
+        if el.name == 'textarea':
+            data[name] = el.get_text().lstrip('\n')
+        elif el.name == 'select':
+            if el.has_attr('multiple'):
+                data[name] = [o.get('value', '') for o in el.find_all('option', selected=True)]
+                continue
+            opt = el.find('option', selected=True) or el.find('option')
+            if opt is not None:
+                data[name] = opt.get('value', '')
+        elif el.get('type') in ('checkbox', 'radio'):
+            if el.has_attr('checked'):
+                data[name] = el.get('value', 'on')
+        else:
+            data[name] = el.get('value', '')
+    return data
+
+
 class DeleteChecks(NegativePathsBase):
     """Django's delete confirmation for every QC model (the Test List Instance one is QC's own page)."""
+
+    POPUP = '?_popup=1&_to_field=id'
+
+    def setUp(self):
+        super().setUp()
+        self.deletable = self.unreferenced_objects()
+
+    def unreferenced_objects(self):
+        """One object of every QC model that nothing protects, so its delete really happens.
+
+        The shared fixture's tolerance, category, test list, test, unit test info,
+        assignment and status are all in use (Django refuses to delete them), so
+        each of those gets a fresh one here; the others' fixture objects are free.
+        """
+        unit = qa_utils.create_unit(name='Spare unit')
+        spare_test = qa_utils.create_test(name='Spare test', category=qa_utils.create_category(name='Other', slug='o'))
+        utc_list = qa_utils.create_test_list(name='Unassigned soon')
+        fresh = {
+            models.Tolerance: qa_utils.create_tolerance(act_low=-30, tol_low=-20, tol_high=20, act_high=30),
+            models.Category: qa_utils.create_category(name='Unused', slug='unused', description='unused'),
+            models.TestList: qa_utils.create_test_list(name='Unused list'),
+            models.Test: qa_utils.create_test(name='Unused test'),
+            models.UnitTestInfo: qa_utils.create_unit_test_info(unit=unit, test=spare_test),
+            models.UnitTestCollection: qa_utils.create_unit_test_collection(unit=unit, test_collection=utc_list),
+            models.TestInstanceStatus: qa_utils.create_status(name='Unused', slug='unused', is_default=False),
+        }
+        return {model: fresh.get(model, obj) for model, obj in self.objects.items()}
 
     def delete_url(self, model, obj):
         return reverse('admin:qa_%s_delete' % model._meta.model_name, args=[obj.pk])
 
+    def drawn_form(self, url):
+        """The confirmation page at ``url`` and what its form posts (the one with post=yes)."""
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200, url)
+        self.assertFalse(page.context.get('protected'), url)
+        hidden = soup_of(page).find('input', attrs={'name': 'post'})
+        self.assertIsNotNone(hidden, url)
+        form = hidden.find_parent('form')
+        self.assertEqual((form.get('method') or '').lower(), 'post')
+        # both designs post to the page itself
+        self.assertIn(form.get('action') or '', ('', url))
+        return page, browser_post(form)
+
     def test_a_get_changes_nothing(self):
         before = snapshot()
-        for model, obj in self.objects.items():
+        for model, obj in self.deletable.items():
             with self.subTest(model=model.__name__):
                 resp = self.client.get(self.delete_url(model, obj), {'post': 'yes'})
                 self.assertEqual(resp.status_code, 200)
+                self.assertFalse(resp.context.get('protected'))
         self.assertUnchanged(before)
 
     def test_a_post_without_the_confirmation_goes_back_and_changes_nothing(self):
         before = snapshot()
-        for model, obj in self.objects.items():
+        for model, obj in self.deletable.items():
             url = self.delete_url(model, obj)
-            for data in ({}, {'post': ''}, {'post': 'no'}, {'post': 'YES'}, {'other': 'field'}):
+            _, drawn = self.drawn_form(url)
+            drawn.pop('post')
+            for data in ({}, {'post': ''}, {'post': 'no'}, {'post': 'YES'}, {'other': 'field'}, drawn):
                 with self.subTest(model=model.__name__, data=data):
                     resp = self.client.post(url, data)
                     # back to the confirmation page
                     self.assertEqual(resp.status_code, 302)
                     self.assertEqual(resp['Location'], url)
+        self.assertUnchanged(before)
+
+    def test_an_unconfirmed_post_to_a_popup_goes_back_once_and_stays_a_popup(self):
+        before = snapshot()
+        for model, obj in self.deletable.items():
+            url = self.delete_url(model, obj) + self.POPUP
+            with self.subTest(model=model.__name__):
+                resp = self.client.post(url, {'csrfmiddlewaretoken': 'x', '_popup': '1'}, follow=True)
+                self.assertEqual(resp.redirect_chain, [(url, 302)])
+                self.assertEqual(resp.status_code, 200)
+                self.assertTrue(resp.context['is_popup'])
         self.assertUnchanged(before)
 
     def test_cancel_is_a_link(self):
@@ -239,29 +317,41 @@ class DeleteChecks(NegativePathsBase):
             self.assertEqual(cancel.name, 'a')
 
     def test_a_viewer_gets_403(self):
-        codenames = ['view_%s' % model._meta.model_name for model in self.objects]
+        codenames = ['view_%s' % model._meta.model_name for model in self.deletable]
         self.viewer(*codenames)
         before = snapshot()
-        for model, obj in self.objects.items():
+        for model, obj in self.deletable.items():
             with self.subTest(model=model.__name__):
                 url = self.delete_url(model, obj)
                 self.assertEqual(self.client.get(url).status_code, 403)
                 self.assertEqual(self.client.post(url, {'post': 'yes'}).status_code, 403)
         self.assertUnchanged(before)
 
-    def test_the_confirmation_deletes(self):
-        for model, obj in self.objects.items():
-            with self.subTest(model=model.__name__):
-                with transaction.atomic():
-                    resp = self.client.post(self.delete_url(model, obj), {'post': 'yes'})
-                    if resp.status_code == 200:
-                        # Django refused: something protected still uses it
-                        self.assertTrue(resp.context['protected'], model)
-                        self.assertTrue(model.objects.filter(pk=obj.pk).exists())
-                    else:
-                        self.assertEqual(resp.status_code, 302)
+    def test_the_drawn_confirmation_deletes(self):
+        for popup in ('', self.POPUP):
+            for model, obj in self.deletable.items():
+                with self.subTest(model=model.__name__, popup=bool(popup)):
+                    url = self.delete_url(model, obj) + popup
+                    with transaction.atomic():
+                        _, data = self.drawn_form(url)
+                        self.assertEqual(data.get('post'), 'yes')
+                        resp = self.client.post(url, data)
+                        self.assertIn(resp.status_code, (200, 302))
                         self.assertFalse(model.objects.filter(pk=obj.pk).exists())
-                    transaction.set_rollback(True)
+                        transaction.set_rollback(True)
+
+    def test_the_shared_fixtures_protected_objects_are_refused(self):
+        """The fixture's in-use objects: Django refuses, and the confirmation post deletes nothing."""
+        before = snapshot()
+        protected = [m for m, obj in self.objects.items() if self.deletable[m] is not obj]
+        self.assertEqual(len(protected), 7)
+        for model in protected:
+            obj = self.objects[model]
+            with self.subTest(model=model.__name__):
+                resp = self.client.post(self.delete_url(model, obj), {'post': 'yes'})
+                self.assertEqual(resp.status_code, 200)
+                self.assertTrue(resp.context['protected'])
+        self.assertUnchanged(before)
 
 
 class PackChecks(NegativePathsBase):
