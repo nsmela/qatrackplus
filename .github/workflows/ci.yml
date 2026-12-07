@@ -378,7 +378,7 @@ jobs:
         working-directory: deploy/docker
         run: |
           # Queue a task from the app and wait for the django-q service to run it.
-          docker compose exec -T django python manage.py shell -c "
+          docker compose exec -T django python manage.py shell -v 0 -c "
           from django_q.tasks import async_task, result
           task = async_task('math.floor', 2.5)
           value = result(task, wait=60000)
@@ -460,7 +460,7 @@ jobs:
         run: |
           set -euo pipefail
           site() {
-            docker compose exec -T django python manage.py shell -c \
+            docker compose exec -T django python manage.py shell -v 0 -c \
               "from django.contrib.sites.models import Site; from qatrack.qatrack_core.utils import site_base_url; s = Site.objects.get_current(); print(s.domain, s.name, site_base_url(s), sep='|')"
           }
           # Unset in .env: filled in from the first host in ALLOWED_HOSTS.
@@ -510,7 +510,7 @@ jobs:
           key_file=deploy/docker/user-data/secret_key.txt
           before=$($dc exec -T django sha256sum "$key_file")
           # QATrack+'s log files are in logs-volume, so they survive too.
-          $dc exec -T django python manage.py shell -c "import logging; logging.getLogger('qatrack').warning('ci-log-marker')"
+          $dc exec -T django python manage.py shell -v 0 -c "import logging; logging.getLogger('qatrack').warning('ci-log-marker')"
           $dc up -d --force-recreate --wait --wait-timeout 300 django
           after=$($dc exec -T django sha256sum "$key_file")
           [ "$before" = "$after" ] || { echo "FAIL: secret key changed when django was recreated"; exit 1; }
@@ -598,12 +598,12 @@ jobs:
               print('bind: SERVER_DOWN', e.args[0].get('info', ''))
           EOF
           )
-          got=$($dc exec -T django python manage.py shell -c "$bind")
+          got=$($dc exec -T django python manage.py shell -v 0 -c "$bind")
           echo "with AD_CERT_FILE: $got"
           [ "$(tail -n1 <<<"$got")" = "bind: OK" ] || { echo "FAIL: LDAPS bind with the site CA"; exit 1; }
           # Negative control: without the CA file the certificate is not
           # trusted, so the success above is AD_CERT_FILE's doing.
-          got=$($dc exec -T -e AD_CERT_FILE= django python manage.py shell -c "$bind")
+          got=$($dc exec -T -e AD_CERT_FILE= django python manage.py shell -v 0 -c "$bind")
           echo "without AD_CERT_FILE: $got"
           [ "$(tail -n1 <<<"$got" | cut -d' ' -f1-2)" = "bind: SERVER_DOWN" ] || { echo "FAIL: expected SERVER_DOWN"; exit 1; }
           echo "PASS: LDAPS works with the site CA, and fails without it"
@@ -751,7 +751,7 @@ jobs:
           # history exercise different amounts of this, and the second is what a
           # site is actually trusting the backup with.
           $dc exec -T django python manage.py generate_sample_data --days 30
-          $dc exec -T django python manage.py shell \
+          $dc exec -T django python manage.py shell -v 0 \
             < "$GITHUB_WORKSPACE/.github/scripts/row-counts.py" > /tmp/ci-counts-before.txt
           cat /tmp/ci-counts-before.txt
           tis=$(sed -n 's/^testinstances=//p' /tmp/ci-counts-before.txt)
@@ -792,7 +792,7 @@ jobs:
           $dc exec -T backup flock --nonblock "$lock" true
 
           # After the backup: one user and file lost, another of each added.
-          $dc exec -T django python manage.py shell -c \
+          $dc exec -T django python manage.py shell -v 0 -c \
             "from django.contrib.auth.models import User; User.objects.filter(username='ci-restored').delete()"
           $dc exec -T django rm qatrack/media/uploads/ci-restored.txt
           $dc exec -T -e DJANGO_SUPERUSER_PASSWORD=ci-password-123 django \
@@ -832,12 +832,12 @@ jobs:
           [ "$volumes" = "qatrackplus_media-volume" ] || { echo "FAIL: media volumes: $volumes"; exit 1; }
 
           $dc up -d --wait --wait-timeout 300
-          $dc exec -T django python manage.py shell -c \
+          $dc exec -T django python manage.py shell -v 0 -c \
             "import sys; from django.contrib.auth.models import User; sys.exit(not User.objects.filter(username='ci-restored').exists())"
           [ "$($dc exec -T django cat qatrack/media/uploads/ci-restored.txt)" = "restore me" ]
           [ "$($dc exec -T django stat -c %u qatrack/media/uploads/ci-restored.txt)" = 1000 ]
           # Every generated row came back too, not just the user and the file.
-          $dc exec -T django python manage.py shell \
+          $dc exec -T django python manage.py shell -v 0 \
             < "$GITHUB_WORKSPACE/.github/scripts/row-counts.py" > /tmp/ci-counts-after.txt
           diff -u /tmp/ci-counts-before.txt /tmp/ci-counts-after.txt \
             || { echo "FAIL: the restore did not reproduce the row counts above"; exit 1; }
@@ -1235,7 +1235,7 @@ jobs:
           # release being upgraded from. An empty database says nothing about
           # migrations that touch QA data.
           docker compose exec -T django python manage.py generate_sample_data --days 30
-          docker compose exec -T django python manage.py shell \
+          docker compose exec -T django python manage.py shell -v 0 \
             < "$GITHUB_WORKSPACE/.github/scripts/row-counts.py" \
             > "$GITHUB_WORKSPACE/../counts-401.txt"
           cat "$GITHUB_WORKSPACE/../counts-401.txt"
@@ -1282,13 +1282,13 @@ jobs:
           [ "$($dc exec -T django cat qatrack/media/uploads/ci-upgrade.txt)" = "written by 4.0.1" ]
           [ "$($dc exec -T django stat -c %u qatrack/media/uploads/ci-upgrade.txt)" = 1000 ]
           [ "$($dc exec -T django stat -c %u qatrack/static/admin)" = 1000 ]
-          $dc exec -T django python manage.py shell -c \
+          $dc exec -T django python manage.py shell -v 0 -c \
             "import sys; from django.contrib.auth.models import User; sys.exit(not User.objects.filter(username='ci').exists())"
 
           # Every row 4.0.1 generated is still there, and there are no new ones.
           # The 4.0.2 migrations record field state and repair uniqueness, so they
           # must not add, drop or merge a single record.
-          $dc exec -T django python manage.py shell \
+          $dc exec -T django python manage.py shell -v 0 \
             < "$GITHUB_WORKSPACE/.github/scripts/row-counts.py" \
             > "$GITHUB_WORKSPACE/../counts-402.txt"
           cat "$GITHUB_WORKSPACE/../counts-402.txt"
@@ -1297,7 +1297,7 @@ jobs:
 
           # QATrack+ uses the key 4.0.1 generated, so nobody is signed out.
           old=$(sha256sum < "$GITHUB_WORKSPACE/../base/deploy/docker/user-data/secret_key.txt")
-          new=$($dc exec -T django python manage.py shell -c \
+          new=$($dc exec -T django python manage.py shell -v 0 -c \
             "from django.conf import settings; print(settings.SECRET_KEY, end='')" | sha256sum)
           [ "$old" = "$new" ] || { echo "FAIL: the 4.0.1 secret key was not carried over"; exit 1; }
           # With SECRET_KEY in .env there is no key file to warn about.
@@ -1324,14 +1324,14 @@ jobs:
           # since the upgrade could sort on either side of 4.0.1's.
           dump=$(cd "$old" && ls -1t db_*.dump | head -1)
           media=$(cd "$old" && ls -1t media_*.tar.gz | head -1)
-          $dc exec -T django python manage.py shell -c \
+          $dc exec -T django python manage.py shell -v 0 -c \
             "from django.contrib.auth.models import User; User.objects.filter(username='ci').delete()"
           $dc exec -T django rm qatrack/media/uploads/ci-upgrade.txt
           $dc stop django django-q
           echo qatrackplus | $dc run --rm -T --no-deps backup restore-db "$dump"
           echo RESTORE | $dc run --rm -T restore-media "$media"
           $dc up -d --wait --wait-timeout 300
-          $dc exec -T django python manage.py shell -c \
+          $dc exec -T django python manage.py shell -v 0 -c \
             "import sys; from django.contrib.auth.models import User; sys.exit(not User.objects.filter(username='ci').exists())"
           [ "$($dc exec -T django cat qatrack/media/uploads/ci-upgrade.txt)" = "written by 4.0.1" ]
           [ "$($dc exec -T django stat -c %u qatrack/media/uploads/ci-upgrade.txt)" = 1000 ]
