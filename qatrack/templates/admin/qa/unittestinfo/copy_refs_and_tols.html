@@ -8,7 +8,7 @@ admin style:
   - choosing: one card with the form; Preview posts stage=1
   - previewing (the view adds source_test_list and copy_rows): the summary and the
     changes card (admin/qa/unittestinfo/copy_refs_and_tols_preview.html); Copy posts the
-    same choices with stage=2 and confirm=Confirm, Change Selection posts them back to the
+    same choices with stage=2 and confirm=Confirm (only offered when something would change), Change Selection posts them back to the
     form without copying, and Cancel is a plain link, so it never copies anything.
 Submit buttons are <button>s carrying the stage, so base_site.html's double-submit guard
 (which relabels input[type=submit]) can't change what's posted.
@@ -47,7 +47,7 @@ Submit buttons are <button>s carrying the stage, so base_site.html's double-subm
       <button type="submit" name="stage" value="0" class="tl-top-btn tl-top-btn-secondary" id="qcr-change-btn">
         <i class="fa fa-pencil" aria-hidden="true"></i> {% trans "Change Selection" %}
       </button>
-      {% if copy_rows %}
+      {% if copy_changes %}
         <button type="submit" name="stage" value="2" class="tl-top-btn tl-top-btn-save" id="qcr-confirm-btn">
           <i class="fa fa-files-o" aria-hidden="true"></i> {% trans "Copy References & Tolerances" %}
         </button>

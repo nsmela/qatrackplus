@@ -17,6 +17,21 @@ COPY_NO_SOURCE = "no_source"
 CopyRow = namedtuple("CopyRow", "test dest source status")
 
 
+def source_assignment(unit, testlist_pk, content_type):
+    """One assignment of the test list (or cycle) ``testlist_pk`` to ``unit``, or None.
+
+    A list can be assigned to the same unit more than once (at different
+    frequencies). Copy References & Tolerances copies the unit's Unit Test Infos,
+    which the assignments share, so it doesn't matter which one is used.
+    """
+    ctype = ContentType.objects.get(model=content_type)
+    return (
+        models.UnitTestCollection.objects.filter(unit=unit, object_id=testlist_pk, content_type=ctype)
+        .order_by("pk")
+        .first()
+    )
+
+
 class CopyReferencesAndTolerancesForm(forms.Form):
     """Form for copying references and tolerances from TestList Unit 'x' to TestList Unit 'y' """
 
@@ -58,11 +73,8 @@ class CopyReferencesAndTolerancesForm(forms.Form):
 
     def source_collection(self):
         """The test list or test list cycle chosen to copy from (the form must be valid)."""
-        ctype = ContentType.objects.get(model=self.cleaned_data["content_type"])
-        return models.UnitTestCollection.objects.get(
-            unit=self.cleaned_data["source_unit"],
-            object_id=self.cleaned_data["source_testlist"],
-            content_type=ctype,
+        return source_assignment(
+            self.cleaned_data["source_unit"], self.cleaned_data["source_testlist"], self.cleaned_data["content_type"],
         ).tests_object
 
     def plan(self):
@@ -185,13 +197,6 @@ class CopyReferencesAndTolerancesForm(forms.Form):
             self.add_error("dest_unit", _("The source and destination units must be different"))
         ctype = cleaned_data.get("content_type")
         if ctype and source_unit and source_testlist:
-            ctype = ContentType.objects.get(model=ctype)
-            try:
-                models.UnitTestCollection.objects.get(
-                    unit=source_unit,
-                    object_id=source_testlist,
-                    content_type=ctype,
-                )
-            except models.UnitTestCollection.DoesNotExist:
+            if source_assignment(source_unit, source_testlist, ctype) is None:
                 self.add_error("source_testlist", _("The selected test list does not exist on the source unit"))
         return cleaned_data

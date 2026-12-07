@@ -114,6 +114,19 @@ builder's (admin/qa/shared/_modal_css.html and _reftol_dialog_css.html).
 }
 #content-main table.qcr-table tbody tr:hover td { background: #f5f7fa; }
 #content-main table.qcr-table .qcr-new { font-weight: 600; }
+{% if qcr_page == "copy" %}/* Copy preview's Result column: the word always, with its colour as a 2px border (as
+   the QC status labels): blue for Will change, green for Already the same, and
+   neutral greys for Left as it is */
+#content-main .qcr-result-label {
+  display: inline-block; padding: .2em .6em .3em; font-size: 12px; font-weight: 600; line-height: 1;
+  border: 2px solid #b5bbc8; border-radius: 2px; background: #fff; color: #000; white-space: nowrap;
+}
+#content-main tr.qcr-row-change .qcr-result-label { border-color: #3c8dbc; }
+#content-main tr.qcr-row-match .qcr-result-label { border-color: #00a65a; }
+#content-main tr.qcr-row-match .qcr-new,
+#content-main tr.qcr-row-no_source .qcr-new { font-weight: 400; }
+#content-main tr.qcr-row-no_source td { color: #5f6773; }
+{% endif %}
 #content-main .qcr-card-footer {
   display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 9px 12px;
   border-top: 1px solid #f4f4f4; background: #fbfcfd;

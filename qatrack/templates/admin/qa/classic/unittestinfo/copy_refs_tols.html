@@ -5,7 +5,7 @@ Restored from before the QC admin redesign, with these safety changes, as on the
   - the confirmation lists what will change (copy_rows), and shows the selection
     read-only: the choices travel in hidden fields, so what is confirmed is what was
     previewed. Change Selection posts them back to the form (stage=0) without copying.
-  - Confirm posts stage=2 with confirm=Confirm; there is nothing editable on the
+  - Confirm (only offered when something would change) posts stage=2 with confirm=Confirm; there is nothing editable on the
     confirmation, so Enter can't submit a changed selection either.
   - Cancel is a link back to the list, so it can never copy (the old page posted
     confirm with every button, so its Cancel copied too).
@@ -58,20 +58,23 @@ Restored from before the QC admin redesign, with these safety changes, as on the
             {% else %}
               <td colspan="2"><em>{% blocktrans with source=source_unit %}No settings on {{ source }}{% endblocktrans %}</em></td>
             {% endif %}
-            <td>{% include "qa/_copy_row_result.html" %}</td>
+            <td>{% include "admin/qa/shared/_copy_row_result.html" %}</td>
           </tr>
         {% endfor %}
       </tbody>
     </table>
+    {% if not copy_changes %}
+      <p id="copy-nothing">{% blocktrans with dest=dest_unit source=source_unit %}There's nothing to copy: each test on {{ dest }} already has the same reference and tolerance, or has no settings on {{ source }}.{% endblocktrans %}</p>
+    {% endif %}
     {% if copy_missing_dest %}
-      <p class="help-block" id="copy-missing-dest">{% include "qa/_copy_missing_dest.html" %}</p>
+      <p class="help-block" id="copy-missing-dest">{% include "admin/qa/shared/_copy_missing_dest.html" %}</p>
     {% endif %}
   {% else %}
     <p>{% blocktrans with dest=dest_unit %}None of this test list's tests are on {{ dest }}, so there's nothing to copy.{% endblocktrans %}</p>
   {% endif %}
 
   <div class="submit-row">
-    {% if copy_rows %}
+    {% if copy_changes %}
       <button type="submit" name="stage" value="2" class="default" id="copy-confirm">{% trans 'Confirm' %}</button>
     {% endif %}
     <button type="submit" name="stage" value="0" id="copy-change">{% trans "Change Selection" %}</button>

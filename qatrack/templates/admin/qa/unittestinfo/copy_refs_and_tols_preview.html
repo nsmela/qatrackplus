@@ -2,7 +2,8 @@
 {% comment %}
 The preview cards of Copy References & Tolerances, included by
 admin/qa/unittestinfo/copy_refs_and_tols.html inside its confirm form. Context:
-source_test_list, source_unit, dest_unit, copy_rows and copy_missing_dest, from
+source_test_list, source_unit, dest_unit, copy_rows, copy_changes (how many rows will
+change; Copy is only offered when there are some) and copy_missing_dest, from
 CopyReferencesTolerancesView (copy_rows is CopyReferencesAndTolerancesForm.plan(), the
 same plan the copy itself follows: each row's status says whether that test changes,
 already matches, or is left as it is because the source unit has no settings for it).
@@ -32,8 +33,12 @@ already matches, or is left as it is because the source unit has no settings for
   </div>
   {% if copy_rows %}
     <div class="tl-card-body">
-      <p class="qcr-card-note">
-        {% blocktrans with dest=dest_unit source=source_unit %}Each test's reference and tolerance on {{ dest }} will be replaced with the ones from {{ source }}. Nothing is copied until you click Copy References & Tolerances.{% endblocktrans %}
+      <p class="qcr-card-note" id="qcr-copy-note">
+        {% if copy_changes %}
+          {% blocktrans with source=source_unit %}The tests marked Will change get their reference and tolerance from {{ source }}; the others are left as they are. Nothing is copied until you click Copy References & Tolerances.{% endblocktrans %}
+        {% else %}
+          {% blocktrans with dest=dest_unit source=source_unit %}There's nothing to copy: each test on {{ dest }} already has the same reference and tolerance, or has no settings on {{ source }}.{% endblocktrans %}
+        {% endif %}
       </p>
     </div>
     <div class="qcr-table-body">
@@ -60,7 +65,7 @@ already matches, or is left as it is because the source unit has no settings for
               {% else %}
                 <td colspan="2"><span class="qc-empty">{% blocktrans with source=source_unit %}No settings on {{ source }}{% endblocktrans %}</span></td>
               {% endif %}
-              <td>{% include "qa/_copy_row_result.html" %}</td>
+              <td class="qcr-result"><span class="qcr-result-label">{% include "admin/qa/shared/_copy_row_result.html" %}</span></td>
             </tr>
           {% endfor %}
         </tbody>
@@ -68,7 +73,7 @@ already matches, or is left as it is because the source unit has no settings for
     </div>
     {% if copy_missing_dest %}
       <div class="tl-card-body">
-        <p class="qcr-card-note" id="qcr-copy-missing-dest">{% include "qa/_copy_missing_dest.html" %}</p>
+        <p class="qcr-card-note" id="qcr-copy-missing-dest">{% include "admin/qa/shared/_copy_missing_dest.html" %}</p>
       </div>
     {% endif %}
   {% else %}

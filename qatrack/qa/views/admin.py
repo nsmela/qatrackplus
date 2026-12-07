@@ -16,7 +16,7 @@ from django.utils.translation import ngettext
 from django.views.generic import FormView
 
 from qatrack.qa import models
-from qatrack.qa.forms.admin import CopyReferencesAndTolerancesForm
+from qatrack.qa.forms.admin import COPY_CHANGE, CopyReferencesAndTolerancesForm
 from qatrack.qa.testpack import add_testpack, create_testpack
 from qatrack.qa.utils import qc_template
 
@@ -256,6 +256,8 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
             # form.save() follows, so the two can't disagree about what changes
             rows, missing_dest = form.plan()
             context["copy_rows"] = rows
+            # Confirm is only offered when the copy would change something
+            context["copy_changes"] = sum(row.status == COPY_CHANGE for row in rows)
             context["copy_missing_dest"] = missing_dest
             context["source_test_list"] = form.source_collection()
             context["source_unit"] = form.cleaned_data["source_unit"]
@@ -280,9 +282,10 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
         else:
             msg = _("Nothing was changed on %(unit)s.") % {"unit": dest_unit.name}
         if matching:
+            # each sentence stands on its own (the first may be "Nothing was changed")
             msg += " " + ngettext(
-                "%(count)d test already had them and was left as it was.",
-                "%(count)d tests already had them and were left as they were.",
+                "%(count)d test already had the same reference and tolerance and was left as it was.",
+                "%(count)d tests already had the same reference and tolerance and were left as they were.",
                 matching,
             ) % {"count": matching}
         if skipped:

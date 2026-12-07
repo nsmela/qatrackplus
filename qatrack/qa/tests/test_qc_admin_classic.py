@@ -36,6 +36,8 @@ CARD_MARKERS = ('tl-header-title', 'tl-card-title', 'qc-card')
 # A template under admin/qa/ that classic mode still uses: unchanged since before the
 # redesign (the Test List page's inline table).
 OLD_QA_TEMPLATES = {'admin/qa/testlistmembership/edit_inline/tabular.html'}
+# plain-markup partials both designs of Copy References & Tolerances include (no card markup)
+SHARED_WITH_CLASSIC = {'admin/qa/shared/_copy_row_result.html', 'admin/qa/shared/_copy_missing_dest.html'}
 
 QC_MODELS = [
     models.Category,
@@ -95,7 +97,10 @@ def card_templates(response):
     return sorted(
         n
         for n in names
-        if n.startswith('admin/qa/') and not n.startswith('admin/qa/classic/') and n not in OLD_QA_TEMPLATES
+        if n.startswith('admin/qa/')
+        and not n.startswith('admin/qa/classic/')
+        and n not in OLD_QA_TEMPLATES
+        and n not in SHARED_WITH_CLASSIC
     )
 
 

@@ -157,7 +157,7 @@ class TestCopyHistory(TestCase):
     def test_messages_give_the_real_numbers(self):
         self.assertIn(
             'Copied the references and tolerances to 2 tests on Linac 2. '
-            '1 test already had them and was left as it was.',
+            '1 test already had the same reference and tolerance and was left as it was.',
             messages_of(self.copy()),
         )
         self.assertIn(

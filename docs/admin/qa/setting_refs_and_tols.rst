@@ -187,7 +187,9 @@ the same*, or *Left as it is*. A test is left as it is when the source unit has
 no settings for it at all (shown as *No settings on* the source unit), so there
 is nothing to copy; its reference and tolerance on the destination unit stay as
 they were, and nothing is added to its history. Tests in the list that aren't on
-the destination unit are named below the table; nothing is copied to them.
+the destination unit are named below the table; nothing is copied to them. If no
+test would change (every one is *Already the same* or *Left as it is*), the page
+says there's nothing to copy and doesn't offer the copy button.
 
 The units and test list are shown but can't be edited on the preview, so what
 you confirm is the selection you previewed; use ``Change Selection`` to go back

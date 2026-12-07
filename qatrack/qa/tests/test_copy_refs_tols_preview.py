@@ -4,11 +4,16 @@ Every test runs on both designs of the page (the card page, and the classic one
 chosen by settings.QC_ADMIN_CLASSIC).
 """
 
+from unittest import mock
+
 from bs4 import BeautifulSoup
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from qatrack.accounts.tests.utils import create_user
+from qatrack.qa import admin as qa_admin
 from qatrack.qa import models
 from qatrack.qa.forms.admin import COPY_CHANGE, COPY_MATCH, COPY_NO_SOURCE, CopyReferencesAndTolerancesForm
 from qatrack.qa.tests import utils as qa_utils
@@ -89,9 +94,7 @@ class CopyPreviewTests:
     def confirm_data(self, resp):
         """What the confirmation's Confirm / Copy button posts, as the page drew it."""
         soup = BeautifulSoup(resp.content.decode(), 'html.parser')
-        button = soup.find('button', attrs={'name': 'stage', 'value': '2'}) or soup.find(
-            'button', attrs={'name': 'confirm', 'value': 'Confirm'}
-        )
+        button = soup.find('button', attrs={'name': 'stage', 'value': '2'})
         self.assertIsNotNone(button)
         form = button.find_parent('form')
         data = {}
@@ -135,7 +138,7 @@ class CopyPreviewTests:
         self.assertEqual(models.UnitTestInfoChange.objects.count(), 1)
         self.assertIn(
             'Copied the reference and tolerance to 1 test on Linac 2. '
-            '1 test already had them and was left as it was. '
+            '1 test already had the same reference and tolerance and was left as it was. '
             '1 test has no settings on Linac 1 to copy, so it was left as it was.',
             messages_of(resp),
         )
@@ -201,10 +204,248 @@ class CopyPreviewTests:
                 self.assert_nothing_copied()
 
 
+class CopyEdgeCaseTests:
+    """Edge cases, each on its own small test list (from a review's probes)."""
+
+    classic = False
+
+    def setUp(self):
+        self.user = create_user(is_superuser=True, uname='user', pwd='pwd')
+        self.client.login(username='user', password='pwd')
+        self.url = reverse('admin:qa_copy_refs_and_tols')
+        self.u1 = qa_utils.create_unit(name='Linac 1')
+        self.u2 = qa_utils.create_unit(name='Linac 2')
+        self.tol = qa_utils.create_tolerance(act_low=-3, tol_low=-2, tol_high=2, act_high=3)
+        self.n = 0
+
+    def build(self, names):
+        """A new test list of tests ``names``, assigned to both units."""
+        self.n += 1
+        tl = qa_utils.create_test_list(name='List %d' % self.n)
+        tests = []
+        for i, name in enumerate(names):
+            test = qa_utils.create_test(name=name)
+            qa_utils.create_test_list_membership(test_list=tl, test=test, order=i)
+            tests.append(test)
+        qa_utils.create_unit_test_collection(unit=self.u1, test_collection=tl)
+        qa_utils.create_unit_test_collection(unit=self.u2, test_collection=tl)
+        return tl, tests
+
+    def set(self, unit, test, value=None, tol=None):
+        uti = models.UnitTestInfo.objects.get(unit=unit, test=test)
+        uti.reference = qa_utils.create_reference(value=value) if value is not None else None
+        uti.tolerance = tol
+        uti.save()
+        return uti
+
+    def data(self, collection, content_type='testlist', **extra):
+        return dict(
+            {
+                'content_type': content_type,
+                'source_testlist': collection.pk,
+                'source_unit': self.u1.pk,
+                'dest_unit': self.u2.pk,
+            },
+            **extra,
+        )
+
+    def soup(self, resp):
+        return BeautifulSoup(resp.content.decode(), 'html.parser')
+
+    def results(self, resp):
+        table = self.soup(resp).find(id='copy-preview' if self.classic else 'qcr-copy-preview')
+        return {
+            tr.td.get_text(strip=True): tr.find_all('td')[-1].get_text(strip=True) for tr in table.tbody.find_all('tr')
+        }
+
+    def confirm_button(self, resp):
+        return self.soup(resp).find('button', attrs={'name': 'stage', 'value': '2'})
+
+    def test_nothing_to_copy_offers_no_confirm(self):
+        tl, tests = self.build(['A', 'B'])
+        models.UnitTestInfo.objects.filter(unit=self.u1).delete()
+        dest = self.set(self.u2, tests[0], 9, self.tol)
+        resp = self.client.post(self.url, self.data(tl, stage='1'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.results(resp), {'A': 'Left as it is', 'B': 'Left as it is'})
+        self.assertIsNone(self.confirm_button(resp))
+        self.assertContains(resp, "There's nothing to copy: each test on Linac 2 already has the same")
+        # a confirm posted anyway changes nothing
+        resp = self.client.post(self.url, self.data(tl, stage='2', confirm='Confirm'))
+        self.assertEqual(resp.status_code, 302)
+        dest.refresh_from_db()
+        self.assertEqual((dest.reference.value, dest.tolerance), (9, self.tol))
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+
+    def test_all_matching_offers_no_confirm(self):
+        tl, tests = self.build(['A'])
+        self.set(self.u1, tests[0], 5, self.tol)
+        self.set(self.u2, tests[0], 5, self.tol)
+        resp = self.client.post(self.url, self.data(tl, stage='1'))
+        self.assertEqual(self.results(resp), {'A': 'Already the same'})
+        self.assertIsNone(self.confirm_button(resp))
+        self.assertContains(resp, "There's nothing to copy")
+
+    def test_something_to_copy_offers_confirm(self):
+        tl, tests = self.build(['A', 'B'])
+        self.set(self.u1, tests[0], 5, self.tol)
+        models.UnitTestInfo.objects.filter(unit=self.u1, test=tests[1]).delete()
+        resp = self.client.post(self.url, self.data(tl, stage='1'))
+        self.assertEqual(self.results(resp), {'A': 'Will change', 'B': 'Left as it is'})
+        self.assertIsNotNone(self.confirm_button(resp))
+        self.assertNotContains(resp, "There's nothing to copy")
+
+    def test_matching_and_skipped_message(self):
+        tl, tests = self.build(['A', 'B'])
+        self.set(self.u1, tests[0], 5, self.tol)
+        self.set(self.u2, tests[0], 5, self.tol)
+        models.UnitTestInfo.objects.filter(unit=self.u1, test=tests[1]).delete()
+        resp = self.client.post(self.url, self.data(tl, stage='2', confirm='Confirm'))
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(
+            messages_of(resp),
+            [
+                'Nothing was changed on Linac 2. '
+                '1 test already had the same reference and tolerance and was left as it was. '
+                '1 test has no settings on Linac 1 to copy, so it was left as it was.'
+            ],
+        )
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+
+    def test_names_are_escaped(self):
+        self.u1.name = 'Linac <b>1</b>'
+        self.u1.save()
+        self.u2.name = 'Linac <i>2</i>'
+        self.u2.save()
+        tl, tests = self.build(['<script>alert(1)</script>', 'B <img src=x>', 'C'])
+        tl.name = 'List <u>x</u>'
+        tl.save()
+        self.set(self.u1, tests[0], 5, self.tol)
+        # the first isn't on the destination (the note), the second has no source settings
+        models.UnitTestInfo.objects.filter(unit=self.u2, test=tests[0]).delete()
+        models.UnitTestInfo.objects.filter(unit=self.u1, test=tests[1]).delete()
+        html = self.client.post(self.url, self.data(tl, stage='1')).content.decode()
+        for raw in ('<script>alert(1)</script>', '<img src=x>', '<b>1</b>', '<i>2</i>', '<u>x</u>'):
+            self.assertNotIn(raw, html)
+        self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', html)
+        self.assertIn('B &lt;img src=x&gt;', html)
+        self.assertIn('No settings on Linac &lt;b&gt;1&lt;/b&gt;', html)
+        self.assertIn('List &lt;u&gt;x&lt;/u&gt;', html)
+
+    def preview_queries(self, n):
+        tl, tests = self.build(['%s-%03d' % (self.n, i) for i in range(n)])
+        for i, test in enumerate(tests):
+            self.set(self.u1, test, i, self.tol)
+            if i % 2:
+                self.set(self.u2, test, i + 1, None)
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.post(self.url, self.data(tl, stage='1'))
+        self.assertEqual(resp.status_code, 200)
+        return len(ctx)
+
+    def test_preview_queries_do_not_grow_with_the_list(self):
+        self.preview_queries(3)  # warm the caches (content types and the like)
+        self.assertEqual(self.preview_queries(5), self.preview_queries(60))
+
+    def test_failure_inside_save_rolls_back_and_shows_the_form(self):
+        tl, tests = self.build(['A', 'B'])
+        self.set(self.u1, tests[0], 5, self.tol)
+        self.set(self.u1, tests[1], 6, self.tol)
+        real = qa_admin.record_unit_test_info_change
+        calls = []
+
+        def disagree_on_second(*args, **kwargs):
+            calls.append(1)
+            # the history helper disagreeing with the plan makes save() give up
+            return None if len(calls) == 2 else real(*args, **kwargs)
+
+        with mock.patch.object(qa_admin, 'record_unit_test_info_change', disagree_on_second):
+            with self.assertLogs('qatrack', level='ERROR'):
+                resp = self.client.post(self.url, self.data(tl, stage='2', confirm='Confirm'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'nothing was changed')
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+        for test in tests:
+            dest = models.UnitTestInfo.objects.get(unit=self.u2, test=test)
+            self.assertEqual((dest.reference, dest.tolerance), (None, None))
+        self.assertIsNotNone(self.soup(resp).find('select', attrs={'name': 'dest_unit'}))
+        self.assertIsNone(self.confirm_button(resp))
+
+    def test_non_confirming_requests_copy_nothing(self):
+        tl, tests = self.build(['A'])
+        self.set(self.u1, tests[0], 5, self.tol)
+        posts = (
+            {'stage': '2'},
+            {'stage': '2', 'confirm': 'confirm'},
+            {'stage': '0', 'confirm': 'Confirm'},
+            {'confirm': 'Confirm'},
+            {'stage': '2', 'confirm': 'Confirm', 'cancel': '1'},
+            {'stage': ' 2', 'confirm': 'Confirm'},
+            {'stage': '1', 'confirm': 'Confirm'},
+        )
+        for extra in posts:
+            with self.subTest(**extra):
+                resp = self.client.post(self.url, self.data(tl, **extra))
+                self.assertIn(resp.status_code, (200, 302))
+                self.assertFalse(models.UnitTestInfoChange.objects.exists())
+        resp = self.client.get(self.url, self.data(tl, stage='2', confirm='Confirm'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+        self.assertIsNone(models.UnitTestInfo.objects.get(unit=self.u2, test=tests[0]).reference)
+
+    def test_list_assigned_twice_to_the_source_unit(self):
+        tl, tests = self.build(['A'])
+        other = qa_utils.create_frequency(name='Other', slug='other')
+        qa_utils.create_unit_test_collection(unit=self.u1, test_collection=tl, frequency=other)
+        qa_utils.create_unit_test_collection(unit=self.u2, test_collection=tl, frequency=other)
+        self.set(self.u1, tests[0], 5, self.tol)
+        resp = self.client.post(self.url, self.data(tl, stage='1'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(self.results(resp), {'A': 'Will change'})
+        resp = self.client.post(self.url, self.data(tl, stage='2', confirm='Confirm'))
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(models.UnitTestInfo.objects.get(unit=self.u2, test=tests[0]).reference.value, 5)
+
+    def test_cycle_and_sublist_with_a_test_the_source_has_no_settings_for(self):
+        t1, t2, t3 = (qa_utils.create_test(name=n) for n in ('Output', 'Energy', 'Sub'))
+        day1, day2 = qa_utils.create_test_list(name='Day 1'), qa_utils.create_test_list(name='Day 2')
+        sub = qa_utils.create_test_list(name='Sub list')
+        qa_utils.create_test_list_membership(test_list=day1, test=t1)
+        qa_utils.create_test_list_membership(test_list=day2, test=t2)
+        qa_utils.create_test_list_membership(test_list=sub, test=t3)
+        qa_utils.create_sublist(day2, sub)
+        cycle = qa_utils.create_cycle(test_lists=[day1, day2], name='Monthly')
+        qa_utils.create_unit_test_collection(unit=self.u1, test_collection=cycle)
+        qa_utils.create_unit_test_collection(unit=self.u2, test_collection=cycle)
+        for test in (t1, t2, t3):
+            self.set(self.u1, test, 5, self.tol)
+        models.UnitTestInfo.objects.filter(unit=self.u1, test__in=[t2, t3]).delete()
+        dest_sub = self.set(self.u2, t3, 7, None)
+        resp = self.client.post(self.url, self.data(cycle, 'testlistcycle', stage='1'))
+        self.assertEqual(resp.status_code, 200)
+        expected = {'Output': 'Will change', 'Energy': 'Left as it is', 'Sub': 'Left as it is'}
+        self.assertEqual(self.results(resp), expected)
+        resp = self.client.post(self.url, self.data(cycle, 'testlistcycle', stage='2', confirm='Confirm'))
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(models.UnitTestInfo.objects.get(unit=self.u2, test=t1).reference.value, 5)
+        dest_sub.refresh_from_db()
+        self.assertEqual(dest_sub.reference.value, 7)
+        self.assertEqual(models.UnitTestInfoChange.objects.count(), 1)
+
+
 class TestCopyPreviewCards(CopyPreviewTests, TestCase):
     classic = False
 
 
 @override_settings(QC_ADMIN_CLASSIC=True)
 class TestCopyPreviewClassic(CopyPreviewTests, TestCase):
+    classic = True
+
+
+class TestCopyEdgeCasesCards(CopyEdgeCaseTests, TestCase):
+    classic = False
+
+
+@override_settings(QC_ADMIN_CLASSIC=True)
+class TestCopyEdgeCasesClassic(CopyEdgeCaseTests, TestCase):
     classic = True
