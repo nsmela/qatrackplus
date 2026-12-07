@@ -233,6 +233,9 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'qatrack.middleware.login_required.LoginRequiredMiddleware',
     'qatrack.middleware.maintain_filters.FilterPersistMiddleware',
+    # Last, so its process_exception sees the view's exception first: an admin
+    # request with an id too large for the database is a 400, not a 500.
+    'qatrack.middleware.oversized_ids.OversizedIdMiddleware',
 ]
 
 # Paths exempt from LoginRequiredMiddleware. These are *regular expressions*,
