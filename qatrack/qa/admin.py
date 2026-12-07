@@ -152,12 +152,7 @@ class QCAdminDesignMixin:
 
     def get_list_display_links(self, request, list_display):
         classic = self._qc_classic("list_display_links")
-        if classic is QC_SAME_IN_BOTH:
-            return super().get_list_display_links(request, list_display)
-        if classic is None:
-            # Django's default: the first column links to the change page
-            return list(list_display)[:1]
-        return classic
+        return super().get_list_display_links(request, list_display) if classic is QC_SAME_IN_BOTH else classic
 
     def get_list_filter(self, request):
         classic = self._qc_classic("list_filter")
@@ -190,6 +185,27 @@ class QCAdminDesignMixin:
         return cl
 
 
+class QCInlineModeMixin:
+    """For a QC page's inline: its classic mode (settings.QC_ADMIN_CLASSIC) values.
+
+    ``classic_extra`` is the number of blank rows the old page had, and
+    ``classic_form`` the form its rows used (QC_SAME_IN_BOTH: the inline's own).
+    """
+
+    classic_extra = QC_SAME_IN_BOTH
+    classic_form = QC_SAME_IN_BOTH
+
+    def get_extra(self, request, obj=None, **kwargs):
+        if qc_admin_classic() and self.classic_extra is not QC_SAME_IN_BOTH:
+            return self.classic_extra
+        return super().get_extra(request, obj, **kwargs)
+
+    def get_formset(self, request, obj=None, **kwargs):
+        if qc_admin_classic() and self.classic_form is not QC_SAME_IN_BOTH:
+            kwargs.setdefault("form", self.classic_form)
+        return super().get_formset(request, obj, **kwargs)
+
+
 # How many tests the Category page's Used In card lists before pointing to the Test list.
 CATEGORY_USED_IN_LIMIT = 20
 
@@ -204,7 +220,9 @@ class CategoryAdmin(QCAdminDesignMixin, DjangoMpttAdmin):
         "get_description",
     )
     # One Details card, parent first (admin/qa/category/change_form.html adds Used In).
-    fields = ("parent", "name", "slug", "description")
+    cards_fields = ("parent", "name", "slug", "description")
+    classic_fields = ("name", "slug", "description", "parent")  # the model's order, as before
+    fields = QCModeValue()
     qc_wide_fields = ("parent",)
     # django-mptt-admin's tree and grid lists, with the QC title row on top
     # (classic mode: django-mptt-admin's own pages, as before).
@@ -212,8 +230,6 @@ class CategoryAdmin(QCAdminDesignMixin, DjangoMpttAdmin):
     cards_change_list_template = "admin/qa/category/grid_view.html"
     classic_change_tree_template = "django_mptt_admin/change_list.html"
     classic_change_list_template = "django_mptt_admin/grid_view.html"
-    # as before: the model's field order (parent last)
-    classic_fieldsets = [(None, {"fields": ("name", "slug", "description", "parent")})]
 
     change_tree_template = QCModeValue()
 
@@ -1594,13 +1610,14 @@ class SublistForm(DiscardRemovedNewRowMixin, forms.ModelForm):
         self._sublist_meta_cache = value
 
 
-class TestListMembershipInline(DynamicRawIDMixin, admin.TabularInline):
+class TestListMembershipInline(QCInlineModeMixin, DynamicRawIDMixin, admin.TabularInline):
 
     model = models.TestListMembership
     formset = TestListMembershipInlineFormSet
     form = TestListMembershipForm
     # one spare blank row; admin's "Add another" adds more when it's used
     extra = 1
+    classic_extra = 5  # classic mode: five blank rows to type test ids into, as before
     template = "admin/qa/testlistmembership/edit_inline/tabular.html"
     readonly_fields = (macro_name,)
     dynamic_raw_id_fields = ("test",)
@@ -1650,10 +1667,6 @@ class TestListMembershipInline(DynamicRawIDMixin, admin.TabularInline):
         # duplicates are reported by TestListAdminForm.clean instead
         formset.check_unique = False
         return formset
-
-    def get_extra(self, request, obj=None, **kwargs):
-        # classic mode: five blank rows to type test ids into, as before
-        return 5 if qc_admin_classic() else super().get_extra(request, obj, **kwargs)
 
 
 class SublistInline(DynamicRawIDMixin, admin.TabularInline):
@@ -2678,13 +2691,10 @@ def testlist_slug_available(request):
     return JsonResponse({"available": False, "valid": True, "suggestion": _next_free_testlist_slug(slug)})
 
 
-class TestListAttachmentInline(get_attachment_inline("testlist")):
+class TestListAttachmentInline(QCInlineModeMixin, get_attachment_inline("testlist")):
     # one spare blank row; admin's "Add another" adds more when it's used
     extra = 1
-
-    def get_extra(self, request, obj=None, **kwargs):
-        # classic mode: Django's three blank rows, as before
-        return 3 if qc_admin_classic() else super().get_extra(request, obj, **kwargs)
+    classic_extra = 3  # Django's default, as before
 
 
 class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdmin):
@@ -2729,7 +2739,7 @@ class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserM
 
     # Classic mode: the list as before.
     classic_list_display = ("name", "id", "slug", "parent_of", "child_of", "modified", "modified_by")
-    classic_list_display_links = None  # the first column, Django's default
+    classic_list_display_links = ("name",)  # the first column, as Django does by default
     classic_list_filter = [ActiveTestListFilter, SiteTestListFilter, UnitTestListFilter, FrequencyTestListFilter]
 
     form = TestListAdminForm
@@ -2825,6 +2835,11 @@ class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserM
         return type(form.__name__, (form,), {"rows_can_delete": rows_can_delete})
 
     def render_change_form(self, request, context, add=False, change=False, form_url="", obj=None):
+        if qc_admin_classic():
+            # Classic page: Django's own Save as new, whose failed attempt comes back
+            # as the change page offering only "Save as new" again (the stock submit
+            # row has no hidden _saveasnew to carry an add page's Save).
+            return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
         save_as_retry = self._is_save_as_new(request)
         if save_as_retry:
             # A Save As that failed validation: Django re-renders it as a change
@@ -4067,7 +4082,7 @@ class TestListCycleMembershipForm(DiscardRemovedNewRowMixin, forms.ModelForm):
             self.fields["order"].widget = forms.HiddenInput(attrs={"class": "qcy-order-input"})
 
 
-class TestListCycleMembershipInline(IdForeignKeysMixin, admin.TabularInline):
+class TestListCycleMembershipInline(QCInlineModeMixin, IdForeignKeysMixin, admin.TabularInline):
     """The cycle's days, drawn as the "Test Lists in This Cycle" card
     (admin/qa/testlistcycle/change_form.html) rather than Django's table."""
 
@@ -4078,13 +4093,8 @@ class TestListCycleMembershipInline(IdForeignKeysMixin, admin.TabularInline):
 
     # Classic mode: Django's table, as before: the test list as an id box with
     # dynamic_raw_id's lookup, the order as a number, three blank rows.
-    def get_formset(self, request, obj=None, **kwargs):
-        if qc_admin_classic():
-            kwargs.setdefault("form", forms.ModelForm)
-        return super().get_formset(request, obj, **kwargs)
-
-    def get_extra(self, request, obj=None, **kwargs):
-        return 3 if qc_admin_classic() else super().get_extra(request, obj, **kwargs)
+    classic_form = forms.ModelForm
+    classic_extra = 3
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if qc_admin_classic() and db_field.name == "test_list":
@@ -4843,7 +4853,7 @@ class TestListInstanceAdmin(QCAdminDesignMixin, SaveInlineAttachmentUserMixin, B
 
     # Classic mode: the pages as before (Django's form of the editable fields).
     classic_list_display = ["__str__", utc_unit_name, "test_list", "work_completed", "created_by"]
-    classic_list_display_links = None  # the first column, Django's default
+    classic_list_display_links = ("__str__",)  # the first column, as Django does by default
     classic_fieldsets = None
     classic_readonly_fields = ()
     classic_delete_confirmation_template = "admin/qa/classic/testlistinstance/delete_confirmation.html"
@@ -4955,7 +4965,7 @@ class TestInstanceAdmin(QCAdminDesignMixin, SaveInlineAttachmentUserMixin, BaseQ
     classic_list_display = [
         "__str__", "test_list_instance", "test_name", "unit_name", "test_list_name", "work_completed", "created_by",
     ]
-    classic_list_display_links = None  # the first column, Django's default
+    classic_list_display_links = ("__str__",)  # the first column, as Django does by default
     classic_fieldsets = None
     classic_readonly_fields = ()
 
@@ -5420,11 +5430,12 @@ class AutoReviewRuleSetAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
 
     cards_form = AutoReviewRuleSetAdminForm
     # Classic mode: the page as before (one fieldset, the rules in a two-list picker,
-    # plain text in the list). filter_horizontal only applies to classic_form: the
-    # card form declares its own rules field.
+    # plain text in the list).
     classic_form = ClassicAutoReviewRuleSetAdminForm
     form = QCModeValue()
-    filter_horizontal = ("rules",)
+    cards_filter_horizontal = ()
+    classic_filter_horizontal = ("rules",)
+    filter_horizontal = QCModeValue()
     classic_fieldsets = None
     classic_list_display = ("__str__", "is_default", "rules_text")
 
@@ -5512,8 +5523,12 @@ class AutoSaveAdmin(QCAdminDesignMixin, BaseQATrackAdmin):
     def saved_data(self, obj):
         """The auto save's values as indented JSON, read-only."""
         if obj is None or obj.data in (None, "", {}, []):
+            if qc_admin_classic():
+                return _("Nothing saved yet")
             return format_html('<span class="qc-empty">{}</span>', _("Nothing saved yet"))
         text = json.dumps(obj.data, indent=2, sort_keys=True, ensure_ascii=False, default=str)
+        if qc_admin_classic():
+            return format_html('<pre>{}</pre>', text)
         return format_html('<pre class="qcas-data">{}</pre>', text)
 
     @admin.display(description=_l("Recover"))

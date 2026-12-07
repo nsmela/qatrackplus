@@ -23,14 +23,14 @@ same in both modes, so a change reads "before → after" here too, newest first.
           <td>{{ entry.change.changed_by }}</td>
           <td>
             {% if entry.reference.changed %}
-              {{ entry.reference.before }} → {{ entry.reference.after }}
+              {{ entry.reference.before|default:"--" }} → {{ entry.reference.after|default:"--" }}
             {% else %}
               {{ entry.reference.after }}
             {% endif %}
           </td>
           <td>
             {% if entry.tolerance.changed %}
-              {{ entry.tolerance.before }} → {{ entry.tolerance.after }}
+              {{ entry.tolerance.before|default:"--" }} → {{ entry.tolerance.after|default:"--" }}
             {% else %}
               {{ entry.tolerance.after }}
             {% endif %}

@@ -685,3 +685,18 @@ def check_cache_tables_exist(app_configs=None, databases=None, **kwargs):
             )
     return problems
 
+
+
+@register()
+def check_qc_admin_classic(app_configs, **kwargs):
+    """QC_ADMIN_CLASSIC must be a yes or no (qatrack.qa.utils.qc_admin_classic would
+    refuse it on every QC admin page): say so at startup instead."""
+    from django.core.exceptions import ImproperlyConfigured
+
+    from qatrack.qa.utils import qc_admin_classic
+
+    try:
+        qc_admin_classic()
+    except ImproperlyConfigured as e:
+        return [Error(str(e), hint='Set QC_ADMIN_CLASSIC = True or False in local_settings.py.', id='qatrack.E005')]
+    return []

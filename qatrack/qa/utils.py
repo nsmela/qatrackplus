@@ -5,14 +5,35 @@ import token
 import tokenize
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.db.transaction import atomic
+
+QC_ADMIN_CLASSIC_TRUE = ("1", "true", "yes", "on")
+QC_ADMIN_CLASSIC_FALSE = ("0", "false", "no", "off", "")
 
 
 def qc_admin_classic():
     """True when settings.QC_ADMIN_CLASSIC asks for the QC admin pages as they were
     before the redesign. Read on every request (not at import), so the setting can be
-    changed in local_settings.py, or with override_settings in tests."""
-    return bool(getattr(settings, "QC_ADMIN_CLASSIC", False))
+    changed in local_settings.py, or with override_settings in tests.
+
+    A string is read the way the Docker settings read one ("false" is False, not a
+    true value because it isn't empty); anything else that isn't True, False, 0 or 1
+    is refused, so a typo can't quietly pick the wrong pages.
+    """
+    value = getattr(settings, "QC_ADMIN_CLASSIC", False)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in QC_ADMIN_CLASSIC_TRUE:
+            return True
+        if normalized in QC_ADMIN_CLASSIC_FALSE:
+            return False
+    elif value is None or value in (True, False):
+        return bool(value)
+    raise ImproperlyConfigured(
+        "QC_ADMIN_CLASSIC must be True or False (or one of %s), not %r"
+        % ("/".join(QC_ADMIN_CLASSIC_TRUE + QC_ADMIN_CLASSIC_FALSE[:-1]), value)
+    )
 
 
 def qc_template(cards, classic):

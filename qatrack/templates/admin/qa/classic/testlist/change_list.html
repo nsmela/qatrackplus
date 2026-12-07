@@ -7,6 +7,8 @@ same name outside classic/.
 {% load i18n %}
 
 {% block object-tools-items %}
+    {# only for users the pages let in (they need qa.change_testlist) #}
+    {% if perms.qa.change_testlist %}
     <li>
         <a href="{% url 'admin:qa_export_testpack' %}" class="addlink">
             {% trans "Export Test Pack" %}
@@ -17,5 +19,6 @@ same name outside classic/.
             {% trans "Import Test Pack" %}
         </a>
     </li>
+    {% endif %}
     {{ block.super }}
 {% endblock %} 

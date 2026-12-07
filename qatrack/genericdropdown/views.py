@@ -8,7 +8,7 @@ ALLOWED_MODELS = (("qa", "testlist"), ("qa", "testlistcycle"))
 UTC_PERMS = ("qa.add_unittestcollection", "qa.change_unittestcollection", "qa.view_unittestcollection")
 
 
-def updateCombo(request, id):
+def updateCombo(request, id=None):
     """The <option>s for the "Assign Test Lists to Units" page's object picker (the
     classic page, admin/treenav/menuitem/change_form.html): every test list or cycle,
     for users who may open that page."""

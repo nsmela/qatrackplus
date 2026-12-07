@@ -7,10 +7,13 @@ same name outside classic/.
 {% load i18n %}
 
 {% block object-tools-items %}
+  {# only for users the page lets in (it needs qa.change_unittestinfo), as in card mode #}
+  {% if perms.qa.change_unittestinfo %}
   <li>
     <a href="{% url 'admin:qa_copy_refs_and_tols' %}" class="addlink">
       {% trans 'Copy References & Tolerances' %}
     </a>
   </li>
+  {% endif %}
   {{ block.super }}
 {% endblock %} 
