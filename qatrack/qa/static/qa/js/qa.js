@@ -900,11 +900,13 @@ require(['jquery', 'lodash', 'moment', 'dropzone', 'autosize', 'cheekycheck', 'i
             self.slugs = _.map(self.test_instances, function(ti){return ti.test_info.test.slug;});
             self.tests_by_slug = _.zipObject(self.slugs,self.test_instances);
             self.composites = _.filter(self.test_instances,function(ti){return ti.test_info.test.type === QAUtils.COMPOSITE || ti.test_info.test.type === QAUtils.STRING_COMPOSITE;});
+            // attachments already saved on an edited test list instance are kept, so keep listing them
+            var existing_attachments = $("#tli-attachment-names").html();
             self.attachInput.on("change", function(){
                 var fnames = _.map(this.files, function(f){
                     return '<i class="fa fa-paperclip fa-fw" aria-hidden="true"></i>' + f.name +" ";
                 }).join("");
-                $("#tli-attachment-names").html(fnames);
+                $("#tli-attachment-names").html(existing_attachments + fnames);
             });
 
             // only set default values if not editing an existing tli and not loading an autosave

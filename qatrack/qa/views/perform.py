@@ -1648,9 +1648,6 @@ class EditTestListInstance(PermissionRequiredMixin, BaseEditTestListInstance):
             self.update_attachments()
 
     def update_attachments(self):
-        for attach in self.object.attachment_set.all():
-            attach.delete()
-
         for idx, f in enumerate(self.request.FILES.getlist('tli_attachments')):
             comment = _("Uploaded %(current_datetime)s by %(username)s") % {
                 'current_datetime': format_datetime(timezone.now()),

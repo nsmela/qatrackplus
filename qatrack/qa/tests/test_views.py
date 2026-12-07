@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import random
+import tempfile
 
 import django.forms
 from django.conf import settings
@@ -1814,6 +1815,30 @@ class TestEditTestListInstance(TestCase):
 
         self.assertEqual(302, response.status_code)
         self.assertEqual(88, models.TestInstance.objects.get(pk=self.ti.pk).value)
+
+    def test_edit_adding_attachment_keeps_existing_attachments(self):
+        """#368: adding an attachment while editing deleted the ones already there.
+
+        `update_attachments` deleted every attachment on the test list instance
+        before saving the newly uploaded files, so the only way to add a file was
+        to download the existing ones and upload them all again with it.
+        """
+        with tempfile.TemporaryDirectory() as media_root, self.settings(MEDIA_ROOT=media_root):
+            existing = Attachment.objects.create(
+                attachment=SimpleUploadedFile("TESTRUNNER_existing.txt", b"existing"),
+                label="TESTRUNNER_existing.txt",
+                testlistinstance=self.tli,
+                created_by=self.user,
+            )
+
+            data = dict(self.base_data)
+            data["tli_attachments"] = SimpleUploadedFile("TESTRUNNER_new.txt", b"new")
+            response = self.client.post(self.url, data=data)
+            assert response.status_code == 302, "the edit was rejected, so this test proves nothing"
+
+            labels = set(self.tli.attachment_set.values_list("label", flat=True))
+            assert labels == {"TESTRUNNER_existing.txt", "TESTRUNNER_new.txt"}
+            assert Attachment.objects.filter(pk=existing.pk).exists()
 
     def test_editing_does_not_clear_the_due_date(self):
         """#650: the due date was lost when an in-progress list was completed.

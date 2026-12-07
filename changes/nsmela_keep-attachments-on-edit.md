@@ -1,0 +1,1 @@
+* **QA**: Adding attachments while editing or continuing a test list instance keeps the files already attached, instead of replacing them ([#368](https://github.com/qatrackplus/qatrackplus/issues/368)).
