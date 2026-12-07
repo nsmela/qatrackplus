@@ -20,6 +20,8 @@ Release notes are located at http://docs.qatrackplus.com/en/latest/release_notes
 
   **Restart QATrack+ after any of this.** Python caches time zone data for the life of a process, so a web server or Django Q cluster that started before the update keeps the rules it loaded. On Windows restart the `QATrack+ Web Service` and the `QATrack+ Django Q Cluster` task; on Linux restart the supervisor programs; on Docker, `docker compose up -d` after the build recreates both services. Leaving the Django Q cluster running is the easiest one to miss, and it is the process that sends scheduled notices and reports.
 
+* **QA**: A new setting, `QC_ADMIN_CLASSIC`, keeps the QC admin pages (tests, test lists, cycles, frequencies, tolerances, references and the rest) as they looked before the redesign, for sites not ready to move to the card pages and the Test List Builder. It is off by default; set `QC_ADMIN_CLASSIC = True` in `local_settings.py` (or `QC_ADMIN_CLASSIC=true` in `deploy/docker/.env`). Both designs save and check the same way; the features only the new pages have are listed in the admin guide.
+
 ## 4.0.2
 
 * **QA**: The Test List admin shows each member test's name again, and the view and change icons beside it work ([#897](https://github.com/qatrackplus/qatrackplus/issues/897)).

@@ -806,6 +806,24 @@ Controls how often (in seconds) the server is "pinged" when performing QC or
 entering service log data. Set to `PING_INTERVAL_S = 0` to disable the ping
 check.  Default is `PING_INTERVAL_S = 5`
 
+.. _setting_qc_admin_classic:
+
+QC_ADMIN_CLASSIC
+................
+
+Set `QC_ADMIN_CLASSIC = True` to keep the QC admin pages (**Admin > QC**: tests,
+test lists, cycles, frequencies, tolerances, references and the rest) as they
+looked before they were redesigned, with Django's standard forms and lists,
+instead of the newer card layout and the Test List Builder. This is handy if your team has
+written its own procedures or training around the older pages and isn't ready
+to change them yet. Default is `QC_ADMIN_CLASSIC = False`.
+
+Both designs save the same information and check it the same way, so you can
+switch back and forth at any time; the change takes effect as soon as
+QATrack+ is restarted. The features that only exist in the newer pages are
+simply not there in classic mode - see :ref:`qa_admin_classic`. On Docker, set
+`QC_ADMIN_CLASSIC=true` in ``deploy/docker/.env``.
+
 REVIEW_DIFF_COL
 ...............
 
