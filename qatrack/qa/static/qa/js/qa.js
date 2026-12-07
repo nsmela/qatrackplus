@@ -755,6 +755,20 @@ require(['jquery', 'lodash', 'moment', 'dropzone', 'autosize', 'cheekycheck', 'i
                 }else if (file.xhr && file.xhr.status === 413){
                     btn_txt = "File too large";
                     tool_tip = "You may need to increase the maximum request size on your server";
+                }else if (file.xhr && file.xhr.status === 0){
+                    // no response at all: a proxy dropping a large request is one likely cause
+                    btn_txt = "Upload failed";
+                    tool_tip = "No response from the server. If the file is large, you may need to increase " +
+                        "the maximum request size on your server";
+                }else if (file.xhr){
+                    // the server answered with an error page, which is not useful as button text
+                    btn_txt = "Server Error (" + file.xhr.status + ")";
+                    tool_tip = "The server could not process the upload (HTTP " + file.xhr.status +
+                        (file.xhr.statusText ? " " + file.xhr.statusText : "") + "). " +
+                        "Please ask your QATrack+ administrator to check the server log";
+                    if (window.console){
+                        console.log(data);
+                    }
                 }else{
                     btn_txt = data;
                     tool_tip = data;

@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import random
+from unittest import mock
 
 import django.forms
 from django.conf import settings
@@ -1691,6 +1692,23 @@ result = json.load(FILE)
                     os.remove(a.attachment.path)
                 except PermissionError as e:
                     print(">>> Could not delete %s because %s" % (a, e))
+
+    def test_upload_cannot_be_saved(self):
+        """#662: an unwritable media folder answered with a traceback, not with what to check"""
+        with mock.patch.object(self.view, "handle_upload", side_effect=PermissionError(13, "denied")):
+            response = self.client.post(
+                self.url, {
+                    "test_id": self.test.pk,
+                    "upload": self.test_file,
+                    "unit_id": self.unit_test_info.unit.id,
+                    "test_list_id": self.test_list.id,
+                    "meta": "{}",
+                }
+            )
+        data = json.loads(response.content.decode("UTF-8"))
+        assert data["success"] is False
+        assert "media folder" in data["errors"][0]
+        assert "Traceback" not in data["errors"][0]
 
     def test_upload_fname_exists(self):
         response = self.client.post(

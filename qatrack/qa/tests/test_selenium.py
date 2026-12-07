@@ -1410,3 +1410,49 @@ class TestStringToleranceChoices(BaseQATests):
 
         assert str(self.abs_tol) in options, options
         assert str(self.mc_tol) not in options, options
+
+
+@pytest.mark.selenium
+class TestUploadErrorMessage(BaseQATests):
+    """What the upload button says when the server answers an upload with an error (#662).
+
+    It used to put the whole error page the server sent back into the button, and
+    the only helpful hint it had was for a 413. Removing the CSRF cookie makes the
+    real server refuse the upload with a 403, without mocking anything.
+    """
+
+    def setUp(self):
+        super().setUp()
+
+        with transaction.atomic():
+            group = utils.create_group()
+            for p in Permission.objects.all():
+                group.permissions.add(p)
+            self.user.groups.add(group)
+
+            test = utils.create_test(name="upload error test", test_type=models.UPLOAD)
+            test_list = utils.create_test_list("upload error list")
+            utils.create_test_list_membership(test_list=test_list, test=test)
+            utc = utils.create_unit_test_collection(test_collection=test_list)
+            utc.visible_to.add(group)
+            self.url = reverse("perform_qa", kwargs={'pk': utc.pk})
+            models.TestInstanceStatus.objects.create(name="foo", slug="foo", is_default=True)
+
+    def test_server_error_shows_status_and_where_to_look(self):
+        self.login()
+        self.open(self.url)
+        file_input = self.wait_for_elements(By.CSS_SELECTOR, ".dz-hidden-input")[0]
+        self.driver.delete_cookie(settings.CSRF_COOKIE_NAME)
+
+        # Any existing file will do: the server refuses the request before saving it.
+        file_input.send_keys(__file__)
+
+        status = self.wait.until(
+            e_c.presence_of_element_located((By.CSS_SELECTOR, "td.qa-status.btn-danger")),
+            "the upload's status button to show the error",
+        )
+        assert status.text == "Server Error (403)"
+        title = status.get_attribute("title")
+        assert "HTTP 403" in title, title
+        assert "server log" in title, title
+        assert "<" not in title, "the server's error page leaked into the tooltip: %r" % title

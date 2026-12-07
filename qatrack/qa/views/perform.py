@@ -495,7 +495,21 @@ class Upload(JSONResponseMixin, View):
             if self.request.POST.get('attachment_id'):
                 self.reprocess()
             else:
-                self.handle_upload()
+                try:
+                    self.handle_upload()
+                except OSError:
+                    # the upload could not be written to the media folder
+                    logger.exception("Could not save the file uploaded for test %s" % self.request.POST.get("test_id"))
+                    msg = _(
+                        "The uploaded file could not be saved. Please ask your QATrack+ administrator "
+                        "to check that the server can write to its media folder."
+                    )
+                    return self.render_json_response({
+                        'success': False,
+                        'errors': [msg],
+                        "result": None,
+                        "user_attached": [],
+                    })
 
             resp = self.run_calc()
         except Exception:
