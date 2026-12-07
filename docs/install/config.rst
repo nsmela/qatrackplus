@@ -841,6 +841,11 @@ The classic pages are close to the old ones, but not identical. On purpose:
   says why when it can't save);
 * a test's reference and tolerance history shows each change as
   *before → after*;
+* Copy References & Tolerances lists the tests it will change before you
+  confirm, and its **Cancel** goes back to the list without copying (on the old
+  page, Cancel copied as well);
+* a test list made with **Save as new** doesn't take the original's
+  attachments;
 * an auto save's data is shown read-only, so it can't be damaged by editing it;
 * the Export and Import Test Pack pages have the admin's navigation sidebar;
 * the Copy References & Tolerances and Export/Import Test Pack links are only
