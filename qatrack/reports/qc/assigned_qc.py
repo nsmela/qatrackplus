@@ -265,7 +265,11 @@ class AssignedQCDetailsReport(filters.UnitTestCollectionFilterDetailsMixin, Base
                         rows.append((_("Cycle Day"), idx + 1))
 
                     rows.append((_("Test"), _("Category"), _("Reference"), _("Tolerance")))
-                    rows.extend(test_list.utis)
+                    # give the reference its test, so a Yes/No reads Yes/No whatever its stored type
+                    rows.extend(
+                        (test, cat, ref.value_display(test) if ref else None, tol)
+                        for test, cat, ref, tol in test_list.utis
+                    )
                     rows.append([])
 
                 rows.append([])

@@ -1,5 +1,6 @@
 {% extends "admin/change_form.html" %}
 {% load i18n %}
+{% load qa_tags %}
 
 {% comment %}
 Classic mode (settings.QC_ADMIN_CLASSIC): UnitTestInfoAdmin's Set References &
@@ -68,7 +69,7 @@ since nothing is saved while any test refuses the values.
       <tr>
         <td>{{ uti.test.name }}</td>
         <td align='center'>{{ uti.unit.name }}</td>
-        <td align='center'>{{ uti.reference }}</td>
+        <td align='center'>{{ uti.reference|reference_display:uti.test }}</td>
         <td>{{ uti.tolerance }}</td>
       </tr>
       {% if row.errors %}

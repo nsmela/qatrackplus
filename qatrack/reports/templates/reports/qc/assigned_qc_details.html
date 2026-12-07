@@ -62,7 +62,7 @@
                 <tr>
                   <td>{{ test }}</td>
                   <td>{{ category }}</td>
-                  <td>{% if reference %}{{ reference }}{% endif %}</td>
+                  <td>{% if reference %}{{ reference|reference_display:test }}{% endif %}</td>
                   <td>{% if tolerance %}{{ tolerance }}{% endif %}</td>
                 </tr>
               {% endfor %}
