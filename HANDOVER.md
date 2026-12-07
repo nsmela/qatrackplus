@@ -1,5 +1,7 @@
 # Handover: batch 2 — attachments UI
 
+> **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
+
 Three small front-end/display bugs about attachments. All independent; one commit each.
 
 ## Issues
