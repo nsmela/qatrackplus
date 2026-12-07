@@ -499,6 +499,11 @@ class BuilderDialogChecks(NegativePathsBase):
                 {},
                 {'reference_value': '3', 'tolerance': self.other_tol.pk, 'comment': 'New output factor'},
                 [
+                    # fields missing: read as emptied, they would clear the reference and tolerance
+                    {},
+                    {'comment': 'Just a note'},
+                    {'reference_value': '3'},
+                    {'tolerance': self.other_tol.pk},
                     {'reference_value': 'not a number', 'tolerance': self.other_tol.pk},
                     {'reference_value': '3', 'tolerance': '999999'},
                 ],

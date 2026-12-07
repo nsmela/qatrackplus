@@ -2657,6 +2657,13 @@ def testlist_machine_ref_tol(request, uti_id):
     current = machine_values_display(uti)
     status = 200
     if request.method == "POST":
+        # The dialog always posts both (the reference as a hidden input when the test
+        # has none). A form reads a missing field as an emptied one, which clears it,
+        # so a post without them would wipe the reference and tolerance.
+        if not all(name in request.POST for name in ("reference_value", "tolerance")):
+            return HttpResponseBadRequest(
+                _("The reference and tolerance weren't both sent, so nothing was changed. Reload the page and try again.")
+            )
         old_reference = uti.reference
         old_tolerance = uti.tolerance
         form = MachineRefTolForm(request.POST, instance=uti, initial={"modified_by": request.user})
