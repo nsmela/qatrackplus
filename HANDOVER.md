@@ -2,29 +2,45 @@
 
 > **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
 
-Mostly documentation and example-config edits. `develop` already moved on part of this; read the current files first.
+Status: **#876 fixed and independently reviewed; #915 found already fixed on `develop`; #849 and #784 not started, waiting on a maintainer decision.**
 
-## Issues
+## What is on this branch
 
-### #915 Docker install guide out of date — mostly done on `develop`
-- Proven on `develop` (PR #935, `986376e2d`): nginx now sends `proxy_set_header Host $http_host;` (`deploy/docker/nginx/qatrack-locations.conf:48`), `.env.example:45` and `docs/install/docker.rst:455` document `CSRF_TRUSTED_ORIGINS` for a non-standard port.
-- Left to check against the issue's list: the start-up/502 text and screenshot around `docker.rst:345`, the note about root-owned files needing `chown` after a run, and the Windows section. Go through the issue item by item and tick each off; then ask for it to be closed.
+| Commit | Issue | Change |
+|---|---|---|
+| "Point the docker README at the installation guide instead of copying it" | Fixes #876 | `deploy/docker/README.md` no longer repeats install steps; it points to `docs/install/docker.rst` and keeps a corrected directory layout. |
 
-### #876 Docker install instructions differ from the Docker README
-- Proven: `deploy/docker/README.md` (53 lines) is still a second, separate set of instructions. The admin-account claim was fixed in #878.
-- Resolve: reduce the README to a short pointer to `docs/install/docker.rst` (single source), keeping only what a person browsing the folder needs. No decision needed.
+## What was proven
+
+- #876: the old README contradicted the guide in three places (no `chmod 600` on `.env`; `ALLOWED_HOSTS=*` offered "temporarily"; an LDAPS step with only `AD_CERT_FILE`). A reviewer compared the old README line by line with the guide: nothing existed only in the README. Every layout entry was checked against the files, `.gitignore` and `docker compose config`. `scripts/check_release_notes.py upstream/develop` passes; `uv run make docs` builds without warnings (no RST was touched).
+- #915: **every item is already settled on `develop`**, checked twice independently against `docs/install/docker.rst`, the two Docker upgrade pages and the files under `deploy/docker/` (shell command, backups and restore, network share, deleting data, SSL mount, port change/CSRF from #935, branch checkout, start-up text, root-owned files, the removed Windows section). No commit was needed. **Ask for #915 to be closed.**
+
+## Not verified
+
+- No Docker daemon was available: nothing was built or started, so no command or log excerpt in the guide was actually run. Checks were by reading the files and `docker compose config`.
+- How GitHub renders the new README.
+
+## Still to do on this branch (blocked on a decision)
 
 ### #849 Audit of settings / local_settings override consistency
 - Proven: `deploy/docker/.env.example:39` still ships `ALLOWED_HOSTS=*`. `deploy/dev/local_settings.dev.py` now sets `ALLOWED_HOSTS` (done).
-- Resolve: (a) small, do now: replace `*` with a placeholder host and say what happens if it is left unset; (b) the full audit table of every setting each `deploy/*/local_settings*.py` overrides is a separate, larger piece: do it as its own commit or leave it.
-- **Decision needed**: what the shipped default should be. `*` works out of the box; a placeholder is safer but breaks first run until edited.
+- Resolve: (a) small: replace `*` with a placeholder host and say what happens if it is left unset; (b) the full audit table of every setting each `deploy/*/local_settings*.py` overrides is a separate, larger piece.
+- **Decision needed**: what the shipped default should be. `*` works out of the box; a placeholder is safer but breaks first run until edited. Note `nginx/40-qatrack-config.sh` reads `ALLOWED_HOSTS` to write the server names, so test the placeholder with `docker compose config` and a real start.
 
 ### #784 Restrict CSRF_TRUSTED_ORIGINS to https in deployment templates
 - Proven: `deploy/{mysql,postgres}/local_settings.py:27` and `deploy/sqlite/local_settings.py:28` list both `http://` and `https://`; `deploy/win/local_settings.py` likewise.
 - **Decision needed** (the maintainer said so in the issue): how HTTP-only installs are offered. Suggested: ship https only, with a commented line showing how to add `http://` for a site without TLS, and mirror that in the install docs.
 
-## Order
-#876 and #915 first (no decision). Open #849(a) and #784 only after the maintainer answers; ask both questions in one comment.
+Ask both questions in one comment.
+
+## Found on the way, not fixed here (beyond #915)
+
+- `docs/install/docker_upgrade_from_4_0.rst`: the title says "to 4.0.1" and the intro "no database migrations", but the body is about 4.0.2; the note about Windows service and scheduled task names (lines ~31-36) does not apply to Docker; line ~128 says "From your `deploy/docker` directory" then runs `cd ~/web/qatrackplus`; line ~146 says "Before restarting" after `up -d` has already run.
+- `docs/install/docker.rst:7` sends 4.0.1 sites to the from-4.0.0 page; they should go to `docker_upgrade_from_4_0_1`.
+- `docs/install/docker.rst:1286` says every service restarts on its own; `init` and `restore-media` are `restart: "no"`. Same imprecision at ~1065 ("each time QATrack+ starts").
+- `deploy/docker/django/entrypoint.sh:26`: the comment names `qatrack.W013` for the missing cache table; that warning is `qatrack.W015`.
+- `docs/install/images/502_error.png` shows nginx/1.15.1; the image is now `nginx:1.27-alpine` (#814).
+- `https://docs.qatrackplus.com/en/stable/` only works as a root link (it redirects to `/en/releases-4.0`); deep links under `/en/stable/` return 404.
 
 ## Ground rules for whoever picks this up
 
