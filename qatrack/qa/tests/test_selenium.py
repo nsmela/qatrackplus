@@ -164,7 +164,7 @@ class BaseQATests(SeleniumTests, TransactionTestCase):
         # else, as a timeout waiting for an element that only exists when
         # logged in - which looks like an unrelated flake.
         self.wait.until(
-            e_c.presence_of_element_located((By.CSS_SELECTOR, 'a[href*="logout"]'))
+            e_c.presence_of_element_located((By.CSS_SELECTOR, 'form[action*="logout"]'))
         )
 
     def load_main(self):
@@ -319,7 +319,7 @@ class LiveQATests(BaseQATests):
         self.driver.find_element(By.ID, 'id_name').send_keys(objects['Unit']['name'])
         self.driver.find_element(By.ID, 'id_number').send_keys(objects['Unit']['number'])
         self.driver.find_element(By.ID, 'id_date_acceptance').send_keys(objects['Unit']['date_acceptance'])
-        self.driver.find_element(By.CSS_SELECTOR, '#id_service_areas_add_all_link').click()
+        self.driver.find_element(By.CSS_SELECTOR, '#id_service_areas_add_all').click()
         self.select_by_index("id_type", 1)
         # self.driver.find_element(By.ID,'id_modalities_add_all_link').click()
         # self.driver.find_element(By.ID,'id_hours_monday').send_keys('800')
@@ -373,7 +373,7 @@ class LiveQATests(BaseQATests):
         self.select_by_index("id_assigned_to", 0)
         self.select_by_index("id_content_type", 1)
         self.driver.find_element(By.CSS_SELECTOR, '#id_visible_to_from > option:nth-child(1)').click()
-        self.driver.find_element(By.CSS_SELECTOR, '#id_visible_to_add_link').click()
+        self.driver.find_element(By.CSS_SELECTOR, '#id_visible_to_add').click()
 
         time.sleep(2)
 

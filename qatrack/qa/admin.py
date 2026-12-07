@@ -591,7 +591,7 @@ class TestListMembershipInlineFormSet(forms.models.BaseInlineFormSet):
 
     def __init__(self, *args, **kwargs):
         instance = kwargs.get("instance")
-        if instance is None:
+        if instance is None or instance.pk is None:
             # When creating a new TestList, there are no existing memberships
             qs = kwargs["queryset"].none()
         else:
@@ -604,7 +604,7 @@ class SublistInlineFormSet(forms.models.BaseInlineFormSet):
 
     def __init__(self, *args, **kwargs):
         instance = kwargs.get("instance")
-        if instance is None:
+        if instance is None or instance.pk is None:
             # When creating a new TestList, there are no existing sublists
             qs = kwargs["queryset"].none()
         else:
@@ -896,8 +896,6 @@ class TestListAdmin(SaveUserMixin, SaveInlineAttachmentUserMixin, BaseQATrackAdm
     search_fields = ("name", "description", "slug", "sublist__parent__name", "sublist__child__name")
     readonly_fields = ("id",)
 
-    filter_horizontal = ("tests",)
-
     actions = ['export_test_lists']
     list_display = (
         "name",
@@ -1004,7 +1002,10 @@ class TestForm(forms.ModelForm):
 
         test_type = cleaned_data.get("type")
         user_changing_type = self.instance.type != test_type
-        has_history = models.TestInstance.objects.filter(unit_test_info__test=self.instance).exists()
+        has_history = (
+            bool(self.instance.pk)
+            and models.TestInstance.objects.filter(unit_test_info__test=self.instance).exists()
+        )
         if user_changing_type and has_history and not models.Test.allow_type_transition(self.instance.type, test_type):
             msg = _(
                 "You can't change the test type from %(old_test_type)s to %(new_test_type)s for a test that "

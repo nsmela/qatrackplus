@@ -171,7 +171,7 @@ def on_test_save(*args, **kwargs):
     if not loaded_from_fixture(kwargs):
 
         test = kwargs["instance"]
-        if test.type is not models.BOOLEAN:
+        if test.pk is None or test.type is not models.BOOLEAN:
             return
 
         unit_assignments = models.UnitTestInfo.objects.filter(test=test)

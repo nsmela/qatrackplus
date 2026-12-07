@@ -162,6 +162,7 @@ LANGUAGES = [('en', 'English'), ('fr', 'Français'), ('fr-ca', 'Français (Canad
 CONSTANT_PRECISION = 8
 DEFAULT_NUMBER_FORMAT = None
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+FORMS_URLFIELD_ASSUME_HTTPS = True
 
 # This is the warning message given to the user when a test result is out of tolerance
 # Override this setting in local_settings.py to a locally relevant warning message

@@ -61,7 +61,7 @@ accountability this whole policy is about.
 | | |
 |---|---|
 | **Language** | Python 3.12 |
-| **Framework** | Django 4.2 (LTS) |
+| **Framework** | Django 5.2 (LTS) |
 | **Database** | PostgreSQL, MS SQL Server, or MySQL (existing support maintained; not a target for new development) |
 | **Package manager** | [uv](https://docs.astral.sh/uv/) — pip is only used for production Windows/MS SQL Server deployments, not local development |
 | **Linter / formatter** | [ruff](https://docs.astral.sh/ruff/) |

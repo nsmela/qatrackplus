@@ -1,10 +1,12 @@
 from unittest import mock
 
 import pytest
+from django.conf import settings
 from django.contrib.auth.models import Group, User
 from django.core.exceptions import PermissionDenied
 from django.test import TestCase
 from django.test.utils import override_settings
+from django.urls import reverse
 from django_auth_adfs.backend import AdfsAuthCodeBackend
 
 from qatrack.accounts import models
@@ -185,3 +187,29 @@ class TestADFSCreateUser(TestCase):
         # QATrack+ overrides authenticate to swallow PermissionDenied -> None
         with mock.patch.object(AdfsAuthCodeBackend, "authenticate", side_effect=PermissionDenied):
             assert self.backend.authenticate(authorization_code="x") is None
+
+
+class TestLogout(TestCase):
+
+    def setUp(self):
+        self.user = utils.create_user(uname="logout_user", pwd="pwd")
+        self.client.login(username="logout_user", password="pwd")
+
+    def test_logout_post_logs_out_and_redirects(self):
+        url = reverse("auth_logout")
+        resp = self.client.post(url)
+        assert resp.status_code == 302
+        assert resp.url == settings.LOGOUT_REDIRECT_URL
+        assert "_auth_user_id" not in self.client.session
+
+    def test_logout_get_not_allowed(self):
+        resp = self.client.get(reverse("auth_logout"))
+        assert resp.status_code == 405
+
+    def test_templates_render_post_logout_form(self):
+        logout_url = reverse("auth_logout")
+        resp = self.client.get(reverse("account-details"))
+        assert resp.status_code == 200
+        self.assertContains(resp, f'<form method="post" action="{logout_url}"')
+        self.assertNotContains(resp, f'href="{logout_url}"')
+

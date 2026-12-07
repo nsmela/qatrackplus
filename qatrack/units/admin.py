@@ -89,7 +89,7 @@ class UnitFormAdmin(ModelForm):
     def clean_service_areas(self):
         service_areas = self.cleaned_data['service_areas']
 
-        if self.instance:
+        if self.instance and self.instance.pk:
             unit = self.instance
 
             for usa in UnitServiceArea.objects.filter(unit=unit).exclude(service_area__in=service_areas):

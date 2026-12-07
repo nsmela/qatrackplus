@@ -156,7 +156,6 @@ class ServiceTypeAdmin(DeleteOnlyFromOwnFormAdmin):
 @admin.register(ServiceArea)
 class ServiceAreaAdmin(DeleteOnlyFromOwnFormAdmin):
     list_display = ['name']
-    filter_horizontal = ("units",)
 
 
 @admin.register(UnitServiceArea)

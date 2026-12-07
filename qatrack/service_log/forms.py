@@ -518,17 +518,20 @@ class ServiceEventForm(BetterModelForm):
 
             group_q = Q(groups=g_link.group, is_active=True) if g_link.group else Q(is_active=True)
 
-            try:
-                g_link_instances = models.GroupLinkerInstance.objects.filter(
-                    group_linker=g_link, service_event=self.instance
-                )
-                g_link_users = [gli.user for gli in g_link_instances]
-                self.initial[field_name] = g_link_users
+            if self.instance.pk:
+                try:
+                    g_link_instances = models.GroupLinkerInstance.objects.filter(
+                        group_linker=g_link, service_event=self.instance
+                    )
+                    g_link_users = [gli.user for gli in g_link_instances]
+                    self.initial[field_name] = g_link_users
 
-                queryset = User.objects.filter(group_q
-                                               | Q(pk__in=[u.id
-                                                           for u in g_link_users])).distinct().order_by('last_name')
-            except ObjectDoesNotExist:
+                    queryset = User.objects.filter(
+                        group_q | Q(pk__in=[u.id for u in g_link_users])
+                    ).distinct().order_by('last_name')
+                except ObjectDoesNotExist:
+                    queryset = User.objects.filter(group_q).order_by('last_name')
+            else:
                 queryset = User.objects.filter(group_q).order_by('last_name')
 
             self.fields[field_name] = UserModelMultipleChoiceField(
