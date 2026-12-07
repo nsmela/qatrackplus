@@ -541,15 +541,22 @@ class TestBuilderRowErrorsChange(BuilderRowErrorsMixin, TestCase):
     def test_id_of_another_lists_row_changes_neither_list(self):
         other = qa_utils.create_test_list(name='Other')
         om = qa_utils.create_test_list_membership(test_list=other, test=self.c, order=0)
-        data = self._saved_rows()
-        data[MEMBERS + '-1-id'] = om.pk
-        data[MEMBERS + '-1-test'] = self.c.pk
         before_other = list(other.testlistmembership_set.values_list('pk', 'test_id', 'order'))
         before = self._snapshot()
+        # A blank name makes the save fail, so the page is drawn again: the foreign
+        # row is reported as stale rather than drawn as this list's row.
+        data = self._saved_rows(name='')
+        data[MEMBERS + '-1-id'] = om.pk
+        data[MEMBERS + '-1-test'] = self.c.pk
         resp = self.client.post(self.url, data)
-        # Django accepts the id (it checks it against every row) but never saves it to this list
-        if resp.status_code == 200:
-            assert STALE in _banner_text(_soup(resp), MEMBERS)
+        assert resp.status_code == 200
+        assert STALE in _banner_text(_soup(resp), MEMBERS)
+        assert list(other.testlistmembership_set.values_list('pk', 'test_id', 'order')) == before_other
+        assert self._snapshot() == before
+        # With a valid name the save goes through: Django accepts the id (it checks
+        # it against every row) but never saves it to this list, nor changes the other.
+        data['name'] = 'Daily'
+        assert self.client.post(self.url, data).status_code == 302
         assert list(other.testlistmembership_set.values_list('pk', 'test_id', 'order')) == before_other
         assert models.TestListMembership.objects.filter(pk=self.mb.pk, test_list=self.tl).exists()
         assert self._snapshot() == before
