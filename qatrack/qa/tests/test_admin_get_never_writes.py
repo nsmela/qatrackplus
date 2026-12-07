@@ -26,8 +26,8 @@ from qatrack.accounts.tests.utils import create_user
 from qatrack.qa import models
 from qatrack.qa.tests import utils as qa_utils
 
-# Tables a GET may write to, with the reason. Matched against the table named by
-# the INSERT / UPDATE / DELETE.
+# Tables a GET may write to, with the reason. Matched against the table a write
+# statement names (see write_table).
 WRITES_ALLOWED_ON_GET = {
     # The session itself: settings.SESSION_SAVE_EVERY_REQUEST is True (so an
     # active user's 14 day session keeps being extended), so Django's session
@@ -35,16 +35,53 @@ WRITES_ALLOWED_ON_GET = {
     'django_session': 'the session, saved on every request (SESSION_SAVE_EVERY_REQUEST)',
 }
 
-WRITE_RE = re.compile(r'^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?([\w.]+)"?', re.IGNORECASE)
+# Every statement that changes rows starts with one of these. That covers the forms
+# the backends use besides the plain ones: INSERT OR IGNORE / OR REPLACE (SQLite,
+# e.g. bulk_create(ignore_conflicts=True)), INSERT IGNORE and REPLACE INTO (MySQL)
+# and MERGE (SQL Server). A WITH (common table expression) can lead into any of them.
+WRITE_KEYWORDS = r'(INSERT|UPDATE|DELETE|REPLACE|MERGE)'
+WRITE_START_RE = re.compile(r'^\s*' + WRITE_KEYWORDS + r'\b', re.IGNORECASE)
+WITH_RE = re.compile(r'^\s*WITH\b', re.IGNORECASE)
+ANY_WRITE_RE = re.compile(r'\b' + WRITE_KEYWORDS + r'\b', re.IGNORECASE)
+# The table: the first name after INTO, UPDATE [OR ...], DELETE FROM or MERGE [INTO],
+# bare or quoted the way any backend quotes it ("x", `x`, [x]), maybe with a schema.
+NAME = r'(?:[\[`"]?[\w$]+[\]`"]?\.)*[\[`"]?([\w$]+)[\]`"]?'
+TABLE_RE = re.compile(
+    r'\b(?:INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE(?:\s+TOP\s*\(\d+\))?\s+FROM|MERGE(?:\s+INTO)?)\s+(?:TOP\s*\(\d+\)\s+)?'
+    + NAME,
+    re.IGNORECASE,
+)
+
+
+def write_kind(sql):
+    """The write statement's keyword (INSERT, UPDATE...) when ``sql`` changes rows, else None."""
+    match = WRITE_START_RE.match(sql)
+    if match:
+        return match.group(1).upper()
+    if WITH_RE.match(sql):
+        match = ANY_WRITE_RE.search(sql)
+        if match:
+            return match.group(1).upper()
+    return None
+
+
+def write_table(sql):
+    """The (unquoted) table a write statement changes, or "" when it can't be told."""
+    match = TABLE_RE.search(sql)
+    return match.group(1) if match else ''
 
 
 def writes(queries):
-    """The (statement kind, table) of every write in ``queries`` that isn't allowed on a GET."""
+    """(kind, table, statement) of every write in ``queries`` that isn't allowed on a GET."""
     found = []
     for query in queries:
-        match = WRITE_RE.match(query['sql'])
-        if match and match.group(2) not in WRITES_ALLOWED_ON_GET:
-            found.append((match.group(1).split()[0].upper(), match.group(2), query['sql'][:200]))
+        sql = query['sql']
+        kind = write_kind(sql)
+        if kind is None:
+            continue
+        table = write_table(sql)
+        if table not in WRITES_ALLOWED_ON_GET:
+            found.append((kind, table, sql[:200]))
     return found
 
 
@@ -315,6 +352,77 @@ class OtherAppsGetNeverWrites(GetNeverWritesMixin):
         routes = admin_routes(exclude_app_labels={'qa'})
         bad, skipped, statuses = self.get_all(routes, self.objects_for(routes), {}, {})
         self.assertEqual(bad, {})
+
+
+class TestWriteDetector(TestCase):
+    """The detector itself: every way a backend can write is flagged, reads aren't."""
+
+    WRITES = (
+        ('INSERT INTO "qa_test" ("name") VALUES (%s)', 'qa_test'),
+        ('INSERT INTO qa_test (name) VALUES (%s)', 'qa_test'),
+        ('INSERT INTO `qa_test` (`name`) VALUES (%s)', 'qa_test'),
+        ('INSERT INTO [qa_test] ([name]) VALUES (%s)', 'qa_test'),
+        ('INSERT INTO [dbo].[qa_test] ([name]) VALUES (%s)', 'qa_test'),
+        ('INSERT INTO "public"."qa_test" ("name") VALUES (%s)', 'qa_test'),
+        ('INSERT OR IGNORE INTO "qa_test" ("name") VALUES (%s)', 'qa_test'),
+        ('INSERT OR REPLACE INTO "qa_test" ("name") VALUES (%s)', 'qa_test'),
+        ('INSERT IGNORE INTO `qa_test` (`name`) VALUES (%s)', 'qa_test'),
+        ('REPLACE INTO `qa_test` (`name`) VALUES (%s)', 'qa_test'),
+        ('insert into qa_test (name) values (%s)', 'qa_test'),
+        ('  \n INSERT INTO "qa_test" ("name") VALUES (%s)', 'qa_test'),
+        ('UPDATE "qa_test" SET "name" = %s', 'qa_test'),
+        ('UPDATE `qa_test` SET `name` = %s', 'qa_test'),
+        ('UPDATE [qa_test] SET [name] = %s', 'qa_test'),
+        ('UPDATE OR IGNORE "qa_test" SET "name" = %s', 'qa_test'),
+        ('DELETE FROM "qa_test" WHERE "id" = %s', 'qa_test'),
+        ('DELETE FROM `qa_test` WHERE `id` = %s', 'qa_test'),
+        ('DELETE TOP(100) FROM [qa_test] WHERE [id] = %s', 'qa_test'),
+        ('MERGE INTO [qa_test] AS t USING (VALUES (1)) AS s (id) ON t.id = s.id', 'qa_test'),
+        ('MERGE [qa_test] AS t USING (VALUES (1)) AS s (id) ON t.id = s.id', 'qa_test'),
+        ('WITH x AS (SELECT 1) UPDATE "qa_test" SET "name" = %s', 'qa_test'),
+        ('WITH x AS (SELECT 1) DELETE FROM "qa_test"', 'qa_test'),
+        ('WITH x AS (SELECT 1) INSERT INTO "qa_test" SELECT * FROM x', 'qa_test'),
+        ('INSERT INTO "qa_test" ("name") VALUES (%s) ON CONFLICT DO UPDATE SET "name" = %s', 'qa_test'),
+    )
+    READS = (
+        'SELECT "qa_test"."id" FROM "qa_test"',
+        'SELECT 1 AS "a" FROM "qa_test" WHERE "qa_test"."name" = \'update\' LIMIT 1',
+        'WITH x AS (SELECT 1) SELECT * FROM x',
+        'SAVEPOINT "s1_x1"',
+        'RELEASE SAVEPOINT "s1_x1"',
+        'BEGIN',
+    )
+
+    def test_every_write_form_is_flagged_with_its_table(self):
+        for sql, table in self.WRITES:
+            with self.subTest(sql=sql):
+                self.assertIsNotNone(write_kind(sql))
+                self.assertEqual(write_table(sql), table)
+                self.assertEqual(len(writes([{'sql': sql}])), 1)
+
+    def test_reads_are_not_flagged(self):
+        for sql in self.READS:
+            with self.subTest(sql=sql):
+                self.assertIsNone(write_kind(sql))
+                self.assertEqual(writes([{'sql': sql}]), [])
+
+    def test_the_allow_list_matches_however_the_table_is_quoted(self):
+        for sql in (
+            'UPDATE "django_session" SET "expire_date" = %s',
+            'UPDATE `django_session` SET `expire_date` = %s',
+            'UPDATE [django_session] SET [expire_date] = %s',
+            'INSERT OR IGNORE INTO "django_session" ("session_key") VALUES (%s)',
+        ):
+            with self.subTest(sql=sql):
+                self.assertEqual(writes([{'sql': sql}]), [])
+
+    def test_a_real_bulk_create_with_ignore_conflicts_is_flagged(self):
+        with CaptureQueriesContext(connection) as ctx:
+            models.Category.objects.bulk_create(
+                [models.Category(name='zz', slug='zz', description='', lft=0, rght=0, tree_id=0, level=0)],
+                ignore_conflicts=True,
+            )
+        self.assertTrue(writes(ctx.captured_queries))
 
 
 class TestQCGetNeverWritesCards(QCGetNeverWrites, TestCase):
