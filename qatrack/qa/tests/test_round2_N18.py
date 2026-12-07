@@ -100,7 +100,8 @@ class TestReferenceChangedFlag(TestCase):
         self.assertFalse(f(bool_one, qa_models.Reference(value=True, type=qa_models.BOOLEAN)))
         self.assertTrue(f(num_one, qa_models.Reference(value=2, type=qa_models.NUMERICAL)))
         self.assertTrue(f(num_one, bool_one, self.num_test))
-        # older Yes/No references were stored as numerical; re-saving as Boolean isn't a change
+        # older Yes/No references were stored as numerical; the same Yes saved as Boolean isn't a
+        # change, so the forms keep the existing row (and who set it) rather than replacing it
         self.assertFalse(f(num_one, bool_one, bool_test))
 
     # --- history display still handles older, spuriously flagged rows ---

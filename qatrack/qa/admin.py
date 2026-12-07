@@ -468,18 +468,11 @@ class UnitTestInfoForm(forms.ModelForm):
         # Get the user from the form's initial data (set by FormWithRequest)
         user = self.initial.get('modified_by')
 
-        submitted = reference_value is not None and reference_value != ''
-        current = instance.reference if instance.reference_id else None
-        # an older Yes/No stored with the numerical type: a Yes/No submitted for it
-        # (even unchanged, as the builder's dialog posts it) replaces it with a
-        # Boolean-typed one, so reports that don't know the test read Yes/No too
-        repair_type = submitted and legacy_boolean_reference(instance.test, current)
-
-        if not self._reference_value_changed() and not repair_type:
+        if not self._reference_value_changed():
             # Left blank (or, in the builder's dialog, unchanged): keep the
             # current Reference rather than clearing it or saving a copy.
             pass
-        elif submitted:
+        elif reference_value is not None and reference_value != '':
             if instance.test.type == models.BOOLEAN:
                 value = bool(int(reference_value))
             elif instance.test.type == models.MULTIPLE_CHOICE:
@@ -506,11 +499,12 @@ class UnitTestInfoForm(forms.ModelForm):
                 created_by=user,
                 modified_by=user,
             )
-            if current is not None and not repair_type and not reference_value_changed(current, ref, instance.test):
+            current = instance.reference if instance.reference_id else None
+            if current is not None and not reference_value_changed(current, ref, instance.test):
                 # The same value typed again (e.g. "100.0" for 100): keep the
-                # current Reference rather than saving a copy of it. The history
-                # helper uses the same comparison, so apart from the Boolean type
-                # repair above the Reference only changes when the history says so.
+                # current Reference, and who set it and when, rather than saving
+                # a copy of it. The history helper uses the same comparison, so
+                # the Reference only changes when the history says so.
                 pass
             else:
                 ref.save()
@@ -532,7 +526,9 @@ def reference_value_changed(old_reference, new_reference, test=None):
     same, so comparing the objects themselves would call every save a change.
     Going from no reference to one (or back) counts as a change. On Boolean
     tests the type is ignored: older Yes/No references were stored with the
-    numerical type, and re-saving one as Boolean doesn't change its meaning.
+    numerical type (migration 0063 retypes most, but not one a non-Boolean test
+    also uses, nor one on a test made Boolean later), and the same Yes or No
+    saved as Boolean doesn't change its meaning, so the existing row is kept.
     """
     if old_reference is None or new_reference is None:
         return (old_reference is None) != (new_reference is None)
@@ -544,18 +540,6 @@ def reference_value_changed(old_reference, new_reference, test=None):
     if test is not None and test.is_boolean():
         return False
     return old_reference.type != new_reference.type
-
-
-def legacy_boolean_reference(test, reference):
-    """True for a Yes/No reference on a Boolean test stored with the numerical type.
-
-    Older versions of the Unit Test Info admin saved them that way. Pages that
-    know the test read them as Yes/No anyway, but reports that call
-    ``value_display()`` without it show 1/0, so saving or copying the same Yes/No
-    replaces such a reference with a Boolean-typed one. Its value is unchanged, so
-    that alone is not a change for the history (see ``reference_value_changed``).
-    """
-    return reference is not None and test.is_boolean() and reference.type != models.BOOLEAN
 
 
 def record_unit_test_info_change(

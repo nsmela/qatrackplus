@@ -113,11 +113,7 @@ class CopyReferencesAndTolerancesForm(forms.Form):
         """
         # qatrack.qa.admin imports this module (through the admin views), so
         # import the shared history helpers here rather than at the top
-        from qatrack.qa.admin import (
-            legacy_boolean_reference,
-            record_unit_test_info_change,
-            reference_value_changed,
-        )
+        from qatrack.qa.admin import record_unit_test_info_change, reference_value_changed
 
         source_unit = self.cleaned_data.get("source_unit")
         comment = _("Copied from %(unit)s (%(test_list)s)") % {
@@ -131,33 +127,28 @@ class CopyReferencesAndTolerancesForm(forms.Form):
                 if row.status == COPY_NO_SOURCE:
                     skipped += 1
                     continue
+                if row.status == COPY_MATCH:
+                    # already the source's values: the destination keeps its own
+                    # Reference row (and who set it and when), with no history entry
+                    matching += 1
+                    continue
                 dest, source = row.dest, row.source
                 old_reference, old_tolerance = dest.reference, dest.tolerance
-                # An equal value keeps the destination's own Reference, unless it's
-                # an older numerical-typed Yes/No and the source's is Boolean-typed.
-                if reference_value_changed(old_reference, source.reference, dest.test) or (
-                    legacy_boolean_reference(dest.test, old_reference)
-                    and not legacy_boolean_reference(dest.test, source.reference)
-                ):
+                # an equal value keeps the destination's own Reference row
+                if reference_value_changed(old_reference, source.reference, dest.test):
                     dest.reference = source.reference
                 dest.tolerance = source.tolerance
-                if (dest.reference_id, dest.tolerance_id) != (
-                    getattr(old_reference, "pk", None), getattr(old_tolerance, "pk", None),
-                ):
-                    dest.save(update_fields=["reference", "tolerance"])
-                # a type repair alone saves the row but isn't a change of value
+                dest.save(update_fields=["reference", "tolerance"])
                 entry = record_unit_test_info_change(
                     dest, old_reference, old_tolerance, comment, user, ("reference_value", "tolerance"),
                     only_if_changed=True,
                 )
-                if bool(entry) != (row.status == COPY_CHANGE):
-                    # the plan and the history helper must agree on what changed; if
-                    # they ever don't, copy nothing rather than something unpreviewed
-                    raise RuntimeError("Copy plan and history disagree for %s" % dest.test)
-                if entry:
-                    changed += 1
-                else:
-                    matching += 1
+                if entry is None:
+                    # The helper makes the same comparisons plan() did, so this can't
+                    # happen today; if a later change ever makes them disagree, copy
+                    # nothing rather than change a test with nothing in its history.
+                    raise RuntimeError("Copy would change %s without a history entry" % dest.test)
+                changed += 1
         return changed, matching, skipped
 
     def clean_content_type(self):
