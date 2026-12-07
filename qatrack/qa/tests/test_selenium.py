@@ -1340,6 +1340,57 @@ class TestReviewQC(BaseQATests):
         )
         assert models.TestListInstance.objects.unreviewed().count() == 0
 
+    @override_settings(REVIEW_BULK=True)
+    def test_filter_left_without_rows_by_bulk_review_stays_visible(self):
+        """A filter whose rows were all just reviewed is still shown, and can be cleared (#652).
+
+        The table's filter survives the reload in its saved state, but the
+        Frequency choices are built from the rows still unreviewed. Without the
+        fix, 'Daily' had no checkbox once its only row was reviewed, so the list
+        sat empty with a filter the user could neither see nor untick.
+        """
+        with transaction.atomic():
+            for name in ("Daily", "Weekly"):
+                utc = utils.create_unit_test_collection(frequency=utils.create_frequency(name=name, slug=name.lower()))
+                utils.create_test_instance(test_list_instance=utils.create_test_list_instance(unit_test_collection=utc))
+
+        def rows_shown(count):
+            def predicate(driver):
+                # The info line is written by the first draw, after the AJAX load.
+                if driver.find_element(By.CSS_SELECTOR, ".dataTables_info").text == "":
+                    return False
+                if not driver.execute_script("return window.jQuery !== undefined && jQuery.active === 0"):
+                    return False
+                return len(driver.find_elements(By.CSS_SELECTOR, "#listable-table-unreviewed input.test-selected")) == count
+            return predicate
+
+        def toggle_frequency(name):
+            self.driver.find_element(By.CSS_SELECTOR, freq_filter + " button.multiselect").click()
+            self.driver.find_element(By.XPATH, "//ul[contains(@class, 'multiselect-container')]"
+                                               "//label[normalize-space(.)='%s']" % name).click()
+            self.driver.find_element(By.TAG_NAME, "body").click()
+
+        self.login()
+        self.open(self.url)
+        self.wait.until(bulk_review_initialised, "the bulk review JS to initialise")
+        self.wait.until(rows_shown(3), "all three unreviewed rows")
+        headers = [th.text for th in self.driver.find_elements(By.CSS_SELECTOR, "#listable-table-unreviewed thead tr:first-child th")]
+        freq_filter = "#listable-table-unreviewed thead th:nth-child(%d)" % (headers.index("Frequency") + 1)
+
+        toggle_frequency("Daily")
+        self.wait.until(rows_shown(1), "only the Daily row after filtering")
+        self.wait.until(bulk_review_initialised, "the bulk review JS to initialise")[0].click()
+        self.select_by_text("bulk-status", "Approved")
+        self.click("submit-review")
+        self.click("confirm-update")
+        self.wait.until(e_c.presence_of_element_located((By.CLASS_NAME, 'alert-success')), "the success alert")
+        self.wait.until(rows_shown(0), "the filtered list to be empty after the review")
+
+        button = self.driver.find_element(By.CSS_SELECTOR, freq_filter + " button.multiselect")
+        assert button.text.strip() == "Daily", "the Daily filter is still applied but not shown"
+
+        toggle_frequency("Daily")
+        self.wait.until(rows_shown(2), "the two remaining rows once the filter is cleared")
 
 
 @pytest.mark.selenium

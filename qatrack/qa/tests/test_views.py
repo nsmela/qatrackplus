@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import random
+from urllib.parse import quote
 
 import django.forms
 from django.conf import settings
@@ -2502,3 +2503,34 @@ class TestCopyReferencesTolerancesView(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'qa/copy_refs_tols.html')
         self.assertContains(response, 'Copy References &amp; Tolerances')
+
+
+class TestSavedListFilters(TestCase):
+    """The unreviewed list offers a choice for a value its saved (cookie) state
+    still filters on when no row has that value any more (Issue #652)."""
+
+    def setUp(self):
+        utils.create_status(name="Unreviewed", slug="unreviewed")
+        self.user = User.objects.create_superuser("saved", "saved@example.com", "password")
+        self.client.force_login(self.user)
+        self.url = reverse("unreviewed")
+
+    def get_with_saved_search(self, search):
+        """Request the list with `search` saved for every column, as DataTables stores it"""
+        cols = [{"sSearch": search, "bRegex": True, "bSmart": False, "bCaseInsensitive": True}] * 20
+        cookie = "dt-%d_listable-table-unreviewed_" % self.user.pk
+        self.client.cookies[cookie] = quote(json.dumps({"aoSearchCols": cols}), safe="")
+        return self.client.get(self.url)
+
+    def test_saved_value_is_offered_as_it_was_chosen(self):
+        # the browser saves "a%41" as a%2541: it must not be decoded twice, to "aA"
+        response = self.get_with_saved_search("^(a%2541)$")
+        assert response.status_code == 200
+        content = response.content.decode()
+        assert '"a%41"' in content
+        assert '"aA"' not in content
+
+    def test_unexpected_saved_state_is_ignored(self):
+        for search in [5, None, ["x"], {"x": 1}, "^(", ""]:
+            response = self.get_with_saved_search(search)
+            assert response.status_code == 200, search

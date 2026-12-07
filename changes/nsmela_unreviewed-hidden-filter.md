@@ -1,0 +1,1 @@
+* **QA**: A filter on the test list instance listings stays visible when no rows match it any more. After a bulk review of every row a filter matched, the list stayed filtered on that value with no ticked box to show it or clear it, and appeared empty ([#652](https://github.com/qatrackplus/qatrackplus/issues/652)).

@@ -1,5 +1,6 @@
 import collections
 import logging
+from html import unescape
 
 from braces.views import PrefetchRelatedMixin, SelectRelatedMixin
 from django.conf import settings
@@ -11,6 +12,7 @@ from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
 from django.views.generic import UpdateView
+from listable import utils as listable_utils
 from listable.views import (
     DATE_RANGE,
     LAST_14_DAYS,
@@ -514,7 +516,8 @@ class TestListInstances(VisibilityExemptionMixin, BaseListableView):
 
     def get_filters(self, field, queryset=None):
 
-        filters = super().get_filters(field, queryset=queryset)
+        filters = list(super().get_filters(field, queryset=queryset))
+        filters += self._saved_filter_choices(field, filters)
 
         if field == 'unit_test_collection__frequency__name':
             filters = [(NONEORNULL, _('Ad Hoc')) if f == (NONEORNULL, 'None') else f for f in filters]
@@ -522,6 +525,37 @@ class TestListInstances(VisibilityExemptionMixin, BaseListableView):
             filters = [(NONEORNULL, _('Other')) if f == (NONEORNULL, 'None') else f for f in filters]
 
         return filters
+
+    def _saved_filter_choices(self, field, filters):
+        """Choices for values the table's saved state still filters `field` on, that `filters` lacks.
+
+        django-listable (checked against 0.9.4) builds a select filter's choices
+        from the rows that exist now, while DataTables restores the last filter
+        from its state cookie. Once every row matching a saved value is gone -
+        all reviewed in a bulk review, say - that value has no checkbox, so the
+        filter stays applied with nothing to show it or to clear it (#652).
+        Offering the value again keeps it visible, ticked, and removable.
+
+        listable's dt_cookie has already percent-decoded the saved search, so
+        only the HTML escaping of each value is left to undo. The cookie comes
+        from the browser, so anything unexpected in it means no extra choices.
+        Extra choices are listed after the current ones.
+        """
+        if self.widgets.get(field) != SELECT_MULTI:
+            return []
+        try:
+            column = self.get_fields(request=self.request).index(field)
+            search = self.dt_cookie()["aoSearchCols"][column]["sSearch"]
+        except (AttributeError, IndexError, KeyError, RecursionError, TypeError, ValueError):
+            return []
+        if not isinstance(search, str) or not (search.startswith('^(') and search.endswith(')$')):
+            return []
+        if search in ('^(.*)$', '^()$'):
+            return []
+
+        saved = [unescape(s) for s in search[2:-2].split('`|`') if s]
+        present = {str(value) for value, __ in filters}
+        return [(s, 'None' if s == NONEORNULL else s) for s in listable_utils.unique(saved) if s not in present]
 
     def get_queryset(self, *args, **kwargs):
         qs = super().get_queryset(*args, **kwargs)
