@@ -1,5 +1,7 @@
 # Handover: batch 1 — data loss when performing or administering QC
 
+> **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
+
 Branch: `claude/grouped-issue-batches-bo4yc9`. Status: **both fixes committed and independently reviewed; ready for a human read-through and a PR to `develop`.**
 
 ## What is on this branch
