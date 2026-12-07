@@ -390,11 +390,19 @@ class PackChecks(NegativePathsBase):
         pack = self.export()
         self.assertIn(self.test_list.name, pack)
         # an export with nothing chosen, or without the page's hidden inputs, is a form error
-        for data in ({'name': 'pack'}, {'name': 'pack', 'tests': '', 'testlists': '', 'testlistcycles': ''}):
+        for data in (
+            {'name': 'pack'},
+            {'name': 'pack', 'tests': '', 'testlists': '', 'testlistcycles': ''},
+            # ids that aren't whole numbers (the page's script only writes ids or "all")
+            {'name': 'pack', 'testlists': 'abc'},
+            {'name': 'pack', 'tests': '1,x'},
+            {'name': 'pack', 'testlistcycles': '-1'},
+            {'name': 'pack', 'testlists': '9' * 5000},
+        ):
             with self.subTest(data=data):
                 resp = self.client.post(reverse('admin:qa_export_testpack'), data)
                 self.assertEqual(resp.status_code, 200)
-                self.assertTrue(resp.context['form'].non_field_errors())
+                self.assertTrue(resp.context['form'].errors)
         self.assertUnchanged(before)
 
     def test_import_get_changes_nothing(self):

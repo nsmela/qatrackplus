@@ -64,29 +64,27 @@ class ExportTestPackForm(forms.Form):
     testlistcycles = forms.CharField(widget=forms.HiddenInput(), required=False)
     tests = forms.CharField(widget=forms.HiddenInput(), required=False)
 
-    def clean_testlists(self):
-        t = self.cleaned_data['testlists'].strip()
+    def _selected(self, field, model):
+        """The objects a selection field names: "all", or comma separated ids the page's script wrote."""
+        t = self.cleaned_data[field].strip()
         if t == "all":
-            return models.TestList.objects.all()
-        elif t:
-            return models.TestList.objects.filter(id__in=t.split(","))
-        return models.TestList.objects.none()
+            return model.objects.all()
+        if not t:
+            return model.objects.none()
+        ids = [part.strip() for part in t.split(",")]
+        # anything but whole numbers made the query itself fail (a server error)
+        if not all(part.isascii() and part.isdigit() and len(part) <= 18 for part in ids):
+            raise ValidationError(_("This selection isn't valid. Reload the page and choose again."))
+        return model.objects.filter(id__in=ids)
+
+    def clean_testlists(self):
+        return self._selected('testlists', models.TestList)
 
     def clean_testlistcycles(self):
-        t = self.cleaned_data['testlistcycles'].strip()
-        if t == "all":
-            return models.TestListCycle.objects.all()
-        elif t:
-            return models.TestListCycle.objects.filter(id__in=t.split(","))
-        return models.TestListCycle.objects.none()
+        return self._selected('testlistcycles', models.TestListCycle)
 
     def clean_tests(self):
-        t = self.cleaned_data['tests'].strip()
-        if t == "all":
-            return models.Test.objects.all()
-        elif t:
-            return models.Test.objects.filter(id__in=t.split(","))
-        return models.Test.objects.none()
+        return self._selected('tests', models.Test)
 
     def clean(self):
         # .get: a post without one of the hidden inputs is "nothing chosen", not a server error
