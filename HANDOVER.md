@@ -1,5 +1,7 @@
 # Handover: batch 7 — list filtering bugs in django-listable (#652, #713)
 
+> **Delete this file before opening a pull request.** It is a working note for whoever continues this branch, not part of the change. Remove it in its own commit (`git rm HANDOVER.md`) as the last step before the PR.
+
 Both bugs live in the external `django-listable` package (`pyproject.toml:57`, `django-listable>=0.9.0,<1.0`), which is not vendored. **Neither was reproduced**; both verdicts come from the issue threads and from finding no workaround in this repo.
 
 ## Issues
