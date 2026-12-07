@@ -171,6 +171,15 @@ class QCAdminDesignMixin:
         classic = self._qc_classic("readonly_fields")
         return super().get_readonly_fields(request, obj) if classic is QC_SAME_IN_BOTH else classic
 
+    def delete_view(self, request, object_id, extra_context=None):
+        # Django deletes on any POST with a body, whatever it holds. Both designs'
+        # confirmation pages post post=yes from their one submit button, so a POST
+        # without it (a crafted post, or a form that only carries its CSRF token) goes
+        # back to the confirmation page instead of deleting.
+        if request.method == "POST" and request.POST.get("post") != "yes":
+            return HttpResponseRedirect(request.get_full_path())
+        return super().delete_view(request, object_id, extra_context=extra_context)
+
     def get_changelist_instance(self, request):
         cl = super().get_changelist_instance(request)
         classic = qc_admin_classic()
@@ -2078,12 +2087,17 @@ def _int_param(value, default=None, maximum=MAX_DB_INT):
     """``value`` as a whole number from 0 to ``maximum``, or ``default`` if it isn't one.
 
     Only plain digits count: int() would also take "+1", " 1 ", "1_0" and other
-    scripts' digits, none of which the builder ever sends.
+    scripts' digits, none of which the builder ever sends. A number with more
+    digits than ``maximum`` is refused before converting it: int() raises
+    ValueError on more than 4300 digits (Python's limit on int conversion).
     """
     if isinstance(value, int) and not isinstance(value, bool):
         number = value
     elif isinstance(value, str) and value.isascii() and value.isdigit():
-        number = int(value)
+        digits = value.lstrip("0") or "0"
+        if len(digits) > len(str(maximum)):
+            return default
+        number = int(digits)
     else:
         return default
     return number if 0 <= number <= maximum else default
@@ -2643,6 +2657,13 @@ def testlist_machine_ref_tol(request, uti_id):
     current = machine_values_display(uti)
     status = 200
     if request.method == "POST":
+        # The dialog always posts both (the reference as a hidden input when the test
+        # has none). A form reads a missing field as an emptied one, which clears it,
+        # so a post without them would wipe the reference and tolerance.
+        if not all(name in request.POST for name in ("reference_value", "tolerance")):
+            return HttpResponseBadRequest(
+                _("The reference and tolerance weren't both sent, so nothing was changed. Reload the page and try again.")
+            )
         old_reference = uti.reference
         old_tolerance = uti.tolerance
         form = MachineRefTolForm(request.POST, instance=uti, initial={"modified_by": request.user})
@@ -3795,6 +3816,21 @@ class UnitTestCollectionForm(forms.ModelForm):
         unit = self.cleaned_data.get('unit')
         if unit:
             return Unit.objects.get(pk=unit)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        # object_id is a plain number field, so nothing else checks that it names a
+        # real test list or cycle; saving one that doesn't failed with a server error
+        # (UnitTestCollection.save reads the object's name).
+        ct, object_id = cleaned_data.get("content_type"), cleaned_data.get("object_id")
+        if ct is not None and object_id is not None and not self.has_error("object_id"):
+            model = ct.model_class()
+            pk = _id_param(object_id, model) if model is not None else None
+            if pk is None or not model.objects.filter(pk=pk).exists():
+                self.add_error("object_id", _(
+                    "There's no test list or test list cycle with this id. Choose one from the list."
+                ))
+        return cleaned_data
 
 
 def _active_unit_choices():

@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import HttpResponse
 from django.urls import reverse, reverse_lazy
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
 from django.utils.translation import ngettext
@@ -88,7 +89,8 @@ class ExportTestPackForm(forms.Form):
         return models.Test.objects.none()
 
     def clean(self):
-        if not any(self.data[t].strip() for t in ['tests', 'testlists', 'testlistcycles']):
+        # .get: a post without one of the hidden inputs is "nothing chosen", not a server error
+        if not any(self.data.get(t, "").strip() for t in ['tests', 'testlists', 'testlistcycles']):
             raise ValidationError(_("You must select at least one Test, TestList, or TestListCycle for Export"))
         return super().clean()
 
@@ -179,30 +181,38 @@ class ImportTestPack(PermissionRequiredMixin, FormView):
         return context
 
     def get_success_url(self):
-        """Redirect user to previous page they were on if possible"""
+        """Redirect user to previous page they were on if possible.
+
+        Only to a page on this site: ``next`` comes from the address, so anyone can
+        put another site there.
+        """
         next_ = self.request.GET.get("next", None)
-        if next_ is not None:
+        if next_ and url_has_allowed_host_and_scheme(
+            next_, allowed_hosts={self.request.get_host()}, require_https=self.request.is_secure(),
+        ):
             return next_
         return reverse("admin:qa_import_testpack")
 
+    @staticmethod
+    def _selected_keys(value):
+        """The keys a selection field holds: None for "all" (import every one), else a list.
+
+        The page's script fills these in when a file is read ("all", or a JSON list of
+        the rows chosen). Anything else (left blank, or not a list) selects nothing:
+        reading it as "all" imported the whole pack from a post that chose nothing.
+        """
+        if value == "all":
+            return None
+        try:
+            keys = json.loads(value)
+        except ValueError:
+            return []
+        return keys if isinstance(keys, list) else []
+
     def form_valid(self, form):
-        tls = form.cleaned_data['testlists']
-        try:
-            tls = json.loads(tls) if tls != "all" else None
-        except ValueError:
-            tls = None
-
-        cycles = form.cleaned_data['testlistcycles']
-        try:
-            cycles = json.loads(cycles) if cycles != "all" else None
-        except ValueError:
-            cycles = None
-
-        extra_tests = form.cleaned_data['tests']
-        try:
-            extra_tests = json.loads(extra_tests) if extra_tests != "all" else None
-        except ValueError:
-            extra_tests = None
+        tls = self._selected_keys(form.cleaned_data['testlists'])
+        cycles = self._selected_keys(form.cleaned_data['testlistcycles'])
+        extra_tests = self._selected_keys(form.cleaned_data['tests'])
 
         testpack = form.cleaned_data['testpack_data']
         try:
