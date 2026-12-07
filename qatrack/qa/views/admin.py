@@ -10,6 +10,7 @@ from django.core.exceptions import ValidationError
 from django.http import HttpResponseRedirect, JsonResponse
 from django.shortcuts import HttpResponse
 from django.urls import reverse, reverse_lazy
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
 from django.utils.translation import ngettext
@@ -180,9 +181,15 @@ class ImportTestPack(PermissionRequiredMixin, FormView):
         return context
 
     def get_success_url(self):
-        """Redirect user to previous page they were on if possible"""
+        """Redirect user to previous page they were on if possible.
+
+        Only to a page on this site: ``next`` comes from the address, so anyone can
+        put another site there.
+        """
         next_ = self.request.GET.get("next", None)
-        if next_ is not None:
+        if next_ and url_has_allowed_host_and_scheme(
+            next_, allowed_hosts={self.request.get_host()}, require_https=self.request.is_secure(),
+        ):
             return next_
         return reverse("admin:qa_import_testpack")
 

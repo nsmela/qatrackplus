@@ -316,6 +316,22 @@ class PackChecks(NegativePathsBase):
                 self.assertEqual(resp.status_code, 302)
                 self.assertUnchanged(before)
 
+    def test_after_an_import_next_only_goes_to_this_site(self):
+        pack = self.export()
+        url = reverse('admin:qa_import_testpack')
+        data = self.import_data(pack, testlists='[]')
+        for next_, expected in (
+            ('/admin/qa/testlist/', '/admin/qa/testlist/'),
+            ('https://example.com/', url),
+            ('//example.com/', url),
+            ('javascript:alert(1)', url),
+            ('', url),
+        ):
+            with self.subTest(next=next_):
+                resp = self.client.post('%s?next=%s' % (url, next_), data)
+                self.assertEqual(resp.status_code, 302)
+                self.assertEqual(resp['Location'], expected)
+
     def test_cancel_is_a_link(self):
         soup = soup_of(self.client.get(reverse('admin:qa_import_testpack')))
         form = soup.find('input', attrs={'name': 'testpack_data'}).find_parent('form')
