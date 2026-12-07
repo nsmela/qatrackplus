@@ -12,6 +12,7 @@ from django.shortcuts import HttpResponse
 from django.urls import reverse, reverse_lazy
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
+from django.utils.translation import ngettext
 from django.views.generic import FormView
 
 from qatrack.qa import models
@@ -265,17 +266,40 @@ class CopyReferencesTolerancesView(PermissionRequiredMixin, FormView):
 
         return context
 
+    def _report_copy(self, dest_unit, changed, matching):
+        """Say how many tests the copy changed, and how many already matched."""
+        if not changed:
+            messages.info(self.request, _(
+                "Nothing was changed: every test on %(unit)s already had the same reference and tolerance."
+            ) % {"unit": dest_unit.name})
+            return
+        msg = ngettext(
+            "Copied the reference and tolerance to %(count)d test on %(unit)s.",
+            "Copied the references and tolerances to %(count)d tests on %(unit)s.",
+            changed,
+        ) % {"count": changed, "unit": dest_unit.name}
+        if matching:
+            msg += " " + ngettext(
+                "%(count)d test already had them and was left as it was.",
+                "%(count)d tests already had them and were left as they were.",
+                matching,
+            ) % {"count": matching}
+        messages.success(self.request, msg)
+
     def form_valid(self, form):
         stage = self.request.POST.get('stage')
         if stage == '1':
             return self.render_to_response(self.get_context_data(form=form))
         elif stage == '2' and self.request.POST.get('confirm') == 'Confirm':
             try:
-                form.save(self.request.user)
-                messages.success(self.request, _("References and tolerances copied successfully"))
-                return super().form_valid(form)
-            except Exception as e:
-                logger.error("Error copying references and tolerances: %s", str(e))
-                form.add_error(None, _("An error occurred while copying references and tolerances"))
+                changed, matching = form.save(self.request.user)
+            except Exception:
+                logger.exception("Error copying references and tolerances")
+                form.add_error(None, _(
+                    "Something went wrong while copying, so nothing was changed: every test still has the "
+                    "reference and tolerance it had before."
+                ))
                 return self.form_invalid(form)
+            self._report_copy(form.cleaned_data["dest_unit"], changed, matching)
+            return super().form_valid(form)
         return self.render_to_response(self.get_context_data(form=form))

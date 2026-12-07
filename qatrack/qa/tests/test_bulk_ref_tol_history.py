@@ -8,13 +8,20 @@ no new Reference row when the value typed is the one already set.
 
 from unittest import mock
 
+from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
 
 from qatrack.accounts.tests.utils import create_user
+from qatrack.qa import admin as qa_admin
 from qatrack.qa import models
+from qatrack.qa.forms.admin import CopyReferencesAndTolerancesForm
 from qatrack.qa.tests import utils as qa_utils
 from qatrack.qa.views import admin as admin_views
+
+
+def messages_of(resp):
+    return [str(m) for m in resp.wsgi_request._messages]
 
 
 def history_html(client, uti):
@@ -119,8 +126,6 @@ class TestCopyHistory(TestCase):
         self.assertIn('42', table)
 
     def test_failure_part_way_changes_nothing(self):
-        from qatrack.qa import admin as qa_admin
-
         real = qa_admin.record_unit_test_info_change
         calls = []
 
@@ -131,14 +136,44 @@ class TestCopyHistory(TestCase):
             return real(*args, **kwargs)
 
         with mock.patch.object(qa_admin, 'record_unit_test_info_change', fail_second):
-            resp = self.copy()
+            with self.assertLogs('qatrack', level='ERROR') as logs:
+                resp = self.copy()
         self.assertEqual(resp.status_code, 200)
+        self.assertIn('Traceback', logs.output[0])
+        self.assertIn('nothing was changed', resp.content.decode())
         self.assertEqual(len(calls), 2)
         self.assertFalse(models.UnitTestInfoChange.objects.exists())
         self.dest_output.refresh_from_db()
         self.dest_sym.refresh_from_db()
         self.assertIsNone(self.dest_output.reference)
         self.assertEqual(self.dest_sym.tolerance, self.tol_a)
+
+    def test_save_returns_changed_and_matching(self):
+        form = CopyReferencesAndTolerancesForm(self.data)
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.save(self.user), (2, 1))
+        self.assertEqual(form.save(self.user), (0, 3))
+
+    def test_messages_give_the_real_numbers(self):
+        self.assertIn(
+            'Copied the references and tolerances to 2 tests on Linac 2. '
+            '1 test already had them and was left as it was.',
+            messages_of(self.copy()),
+        )
+        self.assertIn(
+            'Nothing was changed: every test on Linac 2 already had the same reference and tolerance.',
+            messages_of(self.copy()),
+        )
+
+    def test_user_without_change_permission_copies_nothing(self):
+        viewer = create_user(uname='viewer', pwd='pwd', is_staff=True, is_superuser=False)
+        viewer.user_permissions.add(Permission.objects.get(codename='view_unittestinfo'))
+        self.client.logout()
+        self.client.login(username='viewer', password='pwd')
+        self.assertEqual(self.copy().status_code, 403)
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+        self.dest_output.refresh_from_db()
+        self.assertIsNone(self.dest_output.reference)
 
     def test_live_view_still_works_without_the_old_form_preview(self):
         self.assertFalse(hasattr(admin_views, 'CopyReferencesAndTolerances'))
@@ -215,15 +250,24 @@ class TestSetMultipleHistory(TestCase):
         after = table.index('class="uti-history-after"', before)
         self.assertIn('10', table[after : table.index('</td>', after)])
 
-    def test_boolean_legacy_reference_is_kept(self):
-        """An older Yes stored with the numerical type is the same reference as a new Yes."""
+    def test_counts_changed_and_matching_in_the_message(self):
+        resp = self.post(tolerance=self.new_tol.pk, reference='')
+        self.assertIn(
+            'Set the reference and tolerance for 1 test. 1 test already had these values and was left as it was.',
+            messages_of(resp),
+        )
+        resp = self.post(tolerance=self.new_tol.pk, reference='')
+        self.assertIn('Nothing was changed: every selected test already had these values.', messages_of(resp))
+
+    def test_boolean_legacy_reference_is_repaired_without_history(self):
+        """An older Yes stored with the numerical type becomes a Boolean-typed Yes, as a type fix only."""
         legacy = qa_utils.create_reference(value=1, ref_type=models.NUMERICAL)
         door = qa_utils.create_unit_test_info(
             unit=self.unit,
             test=qa_utils.create_test(name='Door', test_type=models.BOOLEAN),
             ref=legacy,
         )
-        # it has no tolerance, so "No tolerance" plus Yes changes nothing at all
+        # it has no tolerance, so "No tolerance" plus Yes changes no value at all
         resp = self.client.post(
             self.url,
             {
@@ -236,8 +280,11 @@ class TestSetMultipleHistory(TestCase):
         )
         self.assertEqual(resp.status_code, 302)
         door.refresh_from_db()
-        self.assertEqual(door.reference_id, legacy.pk)
+        self.assertNotEqual(door.reference_id, legacy.pk)
+        self.assertEqual(door.reference.type, models.BOOLEAN)
+        self.assertEqual(door.reference.value, 1)
         self.assertFalse(models.UnitTestInfoChange.objects.filter(unit_test_info=door).exists())
+        self.assertIn('Nothing was changed: every selected test already had these values.', messages_of(resp))
 
 
 class TestSingleSameValue(TestCase):
@@ -270,3 +317,225 @@ class TestSingleSameValue(TestCase):
         change = models.UnitTestInfoChange.objects.get(unit_test_info=self.uti)
         self.assertFalse(change.reference_changed)
         self.assertEqual(change.comment, 'Checked again')
+
+    def test_boolean_legacy_reference_is_repaired_without_history(self):
+        legacy = qa_utils.create_reference(value=1, ref_type=models.NUMERICAL)
+        door = qa_utils.create_unit_test_info(
+            test=qa_utils.create_test(name='Door', test_type=models.BOOLEAN),
+            ref=legacy,
+        )
+        resp = self.client.post(
+            reverse('admin:qa_unittestinfo_change', args=[door.pk]),
+            {'unit': door.unit_id, 'test': door.test_id, 'active': 'on', 'reference_value': '1', 'tolerance': ''},
+        )
+        self.assertEqual(resp.status_code, 302)
+        door.refresh_from_db()
+        self.assertEqual(door.reference.type, models.BOOLEAN)
+        self.assertEqual(door.reference.value, 1)
+        self.assertFalse(models.UnitTestInfoChange.objects.filter(unit_test_info=door).exists())
+
+
+class TestBuilderDialogBoolean(TestCase):
+    """The builder's Reference and Tolerance dialog on a Boolean test, which posts the shown Yes/No back."""
+
+    def setUp(self):
+        create_user(is_superuser=True, uname='user', pwd='pwd')
+        self.client.login(username='user', password='pwd')
+        self.test = qa_utils.create_test(name='Door', test_type=models.BOOLEAN)
+
+    def post(self, uti, **data):
+        resp = self.client.post(reverse('admin:qa_testlist_machine_ref_tol', args=[uti.pk]), data)
+        self.assertEqual(resp.status_code, 200)
+        uti.refresh_from_db()
+
+    def test_same_value_keeps_the_reference(self):
+        ref = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
+        uti = qa_utils.create_unit_test_info(test=self.test, ref=ref)
+        refs_before = models.Reference.objects.count()
+        self.post(uti, reference_value='1', tolerance='')
+        self.assertEqual(uti.reference_id, ref.pk)
+        self.assertEqual(models.Reference.objects.count(), refs_before)
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+
+    def test_legacy_reference_is_repaired_without_history(self):
+        legacy = qa_utils.create_reference(value=1, ref_type=models.NUMERICAL)
+        uti = qa_utils.create_unit_test_info(test=self.test, ref=legacy)
+        self.post(uti, reference_value='1', tolerance='')
+        self.assertEqual(uti.reference.type, models.BOOLEAN)
+        self.assertEqual(uti.reference.value, 1)
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+
+    def test_changed_value_is_recorded(self):
+        uti = qa_utils.create_unit_test_info(
+            test=self.test,
+            ref=qa_utils.create_reference(value=1, ref_type=models.NUMERICAL),
+        )
+        self.post(uti, reference_value='0', tolerance='')
+        self.assertEqual(uti.reference.value, 0)
+        self.assertTrue(models.UnitTestInfoChange.objects.get(unit_test_info=uti).reference_changed)
+
+
+class TestCopyCases(TestCase):
+    """Copy References & Tolerances for each kind of source: what's copied and what's recorded."""
+
+    def setUp(self):
+        self.user = create_user(is_superuser=True, uname='user', pwd='pwd')
+        self.u1 = qa_utils.create_unit(name='Linac 1')
+        self.u2 = qa_utils.create_unit(name='Linac 2')
+        self.tol = qa_utils.create_tolerance(act_low=-3, tol_low=-2, tol_high=2, act_high=3)
+
+    def assign(self, collection, unit):
+        qa_utils.create_unit_test_collection(unit=unit, test_collection=collection)
+
+    def set(self, unit, test, ref=None, tol=None):
+        uti, _ = models.UnitTestInfo.objects.get_or_create(unit=unit, test=test)
+        uti.reference = ref
+        uti.tolerance = tol
+        uti.save()
+        return uti
+
+    def copy(self, collection, content_type='testlist'):
+        form = CopyReferencesAndTolerancesForm(
+            {
+                'content_type': content_type,
+                'source_testlist': collection.pk,
+                'source_unit': self.u1.pk,
+                'dest_unit': self.u2.pk,
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        return form.save(self.user)
+
+    def one_test_list(self, test):
+        tl = qa_utils.create_test_list(name='Weekly')
+        qa_utils.create_test_list_membership(test_list=tl, test=test)
+        self.assign(tl, self.u1)
+        self.assign(tl, self.u2)
+        return tl
+
+    def test_source_with_neither_clears_the_destination(self):
+        test = qa_utils.create_test(name='Output')
+        tl = self.one_test_list(test)
+        self.set(self.u1, test)
+        old_ref = qa_utils.create_reference(value=3)
+        dest = self.set(self.u2, test, old_ref, self.tol)
+        self.assertEqual(self.copy(tl), (1, 0))
+        dest.refresh_from_db()
+        self.assertIsNone(dest.reference)
+        self.assertIsNone(dest.tolerance)
+        change = models.UnitTestInfoChange.objects.get(unit_test_info=dest)
+        self.assertEqual((change.reference, change.tolerance), (old_ref, self.tol))
+        self.assertTrue(change.reference_changed and change.tolerance_changed)
+
+    def test_reference_only_source(self):
+        test = qa_utils.create_test(name='Output')
+        tl = self.one_test_list(test)
+        src = self.set(self.u1, test, qa_utils.create_reference(value=7))
+        dest = self.set(self.u2, test)
+        self.assertEqual(self.copy(tl), (1, 0))
+        dest.refresh_from_db()
+        self.assertEqual(dest.reference, src.reference)
+        self.assertIsNone(dest.tolerance)
+        change = models.UnitTestInfoChange.objects.get(unit_test_info=dest)
+        self.assertTrue(change.reference_changed)
+        self.assertFalse(change.tolerance_changed)
+
+    def test_tolerance_only_source(self):
+        test = qa_utils.create_test(name='Output')
+        tl = self.one_test_list(test)
+        self.set(self.u1, test, tol=self.tol)
+        dest = self.set(self.u2, test)
+        self.assertEqual(self.copy(tl), (1, 0))
+        dest.refresh_from_db()
+        self.assertIsNone(dest.reference)
+        self.assertEqual(dest.tolerance, self.tol)
+        change = models.UnitTestInfoChange.objects.get(unit_test_info=dest)
+        self.assertFalse(change.reference_changed)
+        self.assertTrue(change.tolerance_changed)
+
+    def test_cycle_source_copies_every_list(self):
+        t1, t2 = qa_utils.create_test(name='Output'), qa_utils.create_test(name='Energy')
+        tl1, tl2 = qa_utils.create_test_list(name='Day 1'), qa_utils.create_test_list(name='Day 2')
+        qa_utils.create_test_list_membership(test_list=tl1, test=t1)
+        qa_utils.create_test_list_membership(test_list=tl2, test=t2)
+        cycle = qa_utils.create_cycle(test_lists=[tl1, tl2], name='Monthly')
+        self.assign(cycle, self.u1)
+        self.assign(cycle, self.u2)
+        for test in (t1, t2):
+            self.set(self.u1, test, qa_utils.create_reference(value=5), self.tol)
+        self.assertEqual(self.copy(cycle, 'testlistcycle'), (2, 0))
+        for test in (t1, t2):
+            dest = models.UnitTestInfo.objects.get(unit=self.u2, test=test)
+            self.assertEqual(dest.tolerance, self.tol)
+            change = models.UnitTestInfoChange.objects.get(unit_test_info=dest)
+            self.assertEqual(change.comment, 'Copied from Linac 1 (Monthly)')
+
+    def test_sublist_tests_are_copied(self):
+        parent_test, child_test = qa_utils.create_test(name='Output'), qa_utils.create_test(name='Energy')
+        parent = qa_utils.create_test_list(name='Parent')
+        child = qa_utils.create_test_list(name='Child')
+        qa_utils.create_test_list_membership(test_list=parent, test=parent_test)
+        qa_utils.create_test_list_membership(test_list=child, test=child_test)
+        qa_utils.create_sublist(parent_test_list=parent, child_test_list=child)
+        self.assign(parent, self.u1)
+        self.assign(parent, self.u2)
+        self.set(self.u1, child_test, qa_utils.create_reference(value=8), self.tol)
+        self.assertEqual(self.copy(parent), (1, 1))
+        dest = models.UnitTestInfo.objects.get(unit=self.u2, test=child_test)
+        self.assertEqual(dest.reference.value, 8)
+        self.assertEqual(models.UnitTestInfoChange.objects.get().unit_test_info, dest)
+
+    def test_boolean_and_string_tests(self):
+        door = qa_utils.create_test(name='Door', test_type=models.BOOLEAN)
+        choice = qa_utils.create_test(name='Choice', test_type=models.MULTIPLE_CHOICE, choices='a,b,c')
+        tl = qa_utils.create_test_list(name='Checks')
+        for test in (door, choice):
+            qa_utils.create_test_list_membership(test_list=tl, test=test)
+        self.assign(tl, self.u1)
+        self.assign(tl, self.u2)
+        mc_tol = qa_utils.create_tolerance(tol_type=models.MULTIPLE_CHOICE, mc_pass_choices='a,b', mc_tol_choices='c')
+        yes = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
+        self.set(self.u1, door, yes)
+        self.set(self.u1, choice, tol=mc_tol)
+        self.assertEqual(self.copy(tl), (2, 0))
+        dest_door = models.UnitTestInfo.objects.get(unit=self.u2, test=door)
+        dest_choice = models.UnitTestInfo.objects.get(unit=self.u2, test=choice)
+        self.assertEqual(dest_door.reference, yes)
+        self.assertEqual(dest_choice.tolerance, mc_tol)
+        self.assertIsNone(dest_choice.reference)
+        self.assertEqual(models.UnitTestInfoChange.objects.count(), 2)
+
+    def test_destination_only_test_is_left_alone(self):
+        test = qa_utils.create_test(name='Output')
+        tl = self.one_test_list(test)
+        self.set(self.u1, test, qa_utils.create_reference(value=7), self.tol)
+        other = qa_utils.create_test(name='Only on Linac 2')
+        other_ref = qa_utils.create_reference(value=99)
+        other_dest = self.set(self.u2, other, other_ref)
+        self.copy(tl)
+        other_dest.refresh_from_db()
+        self.assertEqual(other_dest.reference, other_ref)
+        self.assertIsNone(other_dest.tolerance)
+        self.assertFalse(models.UnitTestInfoChange.objects.filter(unit_test_info=other_dest).exists())
+
+    def test_legacy_boolean_destination_takes_the_sources_boolean_reference(self):
+        door = qa_utils.create_test(name='Door', test_type=models.BOOLEAN)
+        tl = self.one_test_list(door)
+        yes = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
+        self.set(self.u1, door, yes)
+        dest = self.set(self.u2, door, qa_utils.create_reference(value=1, ref_type=models.NUMERICAL))
+        # a type fix, not a change of value: counted as matching, no history
+        self.assertEqual(self.copy(tl), (0, 1))
+        dest.refresh_from_db()
+        self.assertEqual(dest.reference, yes)
+        self.assertFalse(models.UnitTestInfoChange.objects.exists())
+
+    def test_boolean_destination_keeps_its_reference_over_a_legacy_source(self):
+        door = qa_utils.create_test(name='Door', test_type=models.BOOLEAN)
+        tl = self.one_test_list(door)
+        self.set(self.u1, door, qa_utils.create_reference(value=1, ref_type=models.NUMERICAL))
+        yes = qa_utils.create_reference(value=1, ref_type=models.BOOLEAN)
+        dest = self.set(self.u2, door, yes)
+        self.assertEqual(self.copy(tl), (0, 1))
+        dest.refresh_from_db()
+        self.assertEqual(dest.reference, yes)

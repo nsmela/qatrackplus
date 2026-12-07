@@ -95,6 +95,12 @@ say) keeps the current reference, along with who set it and when, rather than
 saving a copy of it. Your comment is still added to the history, with the
 reference shown as unchanged.
 
+One exception: Yes/No references saved by older versions of QATrack+ were
+stored as the numbers 1 and 0, and some reports still show them that way.
+Saving (or copying) the same Yes or No for such a test replaces it with a
+proper Yes/No reference. The value hasn't changed, so nothing is added to the
+history for that alone.
+
 .. figure:: images/setting_refs_and_tols/history.png
    :alt: Reference and tolerance history
 

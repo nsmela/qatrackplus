@@ -50,15 +50,20 @@ class CopyReferencesAndTolerancesForm(forms.Form):
     def save(self, user):
         """Copy the references and tolerances, adding to each test's history.
 
-        Only the tests whose reference or tolerance actually changes are saved,
-        each with a history entry by ``user`` saying where the values came from,
-        through the helper the single-test page uses. It all happens in one
-        transaction, so a failure part-way leaves every test as it was.
-        Returns the number of tests changed.
+        Each destination test gets the source's reference and tolerance, and the
+        history helper the single-test page uses decides whether that was a change:
+        each test whose values changed gets one entry by ``user`` saying where they
+        came from. It all happens in one transaction, so a failure part-way leaves
+        every test as it was. Returns ``(changed, matching)``: how many tests
+        changed, and how many already had the source's values.
         """
         # qatrack.qa.admin imports this module (through the admin views), so
         # import the shared history helpers here rather than at the top
-        from qatrack.qa.admin import record_unit_test_info_change, reference_value_changed
+        from qatrack.qa.admin import (
+            legacy_boolean_reference,
+            record_unit_test_info_change,
+            reference_value_changed,
+        )
 
         source_unit = self.cleaned_data.get("source_unit")
         source_testlist = self.cleaned_data.get("source_testlist")
@@ -80,7 +85,7 @@ class CopyReferencesAndTolerancesForm(forms.Form):
                 test__in=source_utc.tests_object.all_tests(), unit=source_unit,
             ).select_related("reference", "tolerance")
         }
-        changed = 0
+        changed = matching = 0
         with transaction.atomic():
             dests = models.UnitTestInfo.objects.filter(
                 test_id__in=sources, unit=dest_unit,
@@ -88,19 +93,27 @@ class CopyReferencesAndTolerancesForm(forms.Form):
             for dest in dests:
                 source = sources[dest.test_id]
                 old_reference, old_tolerance = dest.reference, dest.tolerance
-                # an equal value keeps the destination's own Reference
-                if reference_value_changed(old_reference, source.reference, dest.test):
+                # An equal value keeps the destination's own Reference, unless it's
+                # an older numerical-typed Yes/No and the source's is Boolean-typed.
+                if reference_value_changed(old_reference, source.reference, dest.test) or (
+                    legacy_boolean_reference(dest.test, old_reference)
+                    and not legacy_boolean_reference(dest.test, source.reference)
+                ):
                     dest.reference = source.reference
                 dest.tolerance = source.tolerance
-                if dest.reference == old_reference and dest.tolerance == old_tolerance:
-                    continue
-                dest.save(update_fields=["reference", "tolerance"])
-                record_unit_test_info_change(
+                if (dest.reference_id, dest.tolerance_id) != (
+                    getattr(old_reference, "pk", None), getattr(old_tolerance, "pk", None),
+                ):
+                    dest.save(update_fields=["reference", "tolerance"])
+                # a type repair alone saves the row but isn't a change of value
+                if record_unit_test_info_change(
                     dest, old_reference, old_tolerance, comment, user, ("reference_value", "tolerance"),
                     only_if_changed=True,
-                )
-                changed += 1
-        return changed
+                ):
+                    changed += 1
+                else:
+                    matching += 1
+        return changed, matching
 
     def clean_content_type(self):
         ct = self.cleaned_data.get('content_type')
