@@ -1,5 +1,6 @@
 from zoneinfo import ZoneInfo
 
+from django.contrib.auth.models import User
 from django.contrib.sites.models import Site
 from django.core.files.base import ContentFile
 from django.test import TestCase
@@ -9,9 +10,12 @@ from django.utils.translation import gettext as _
 from django_comments.models import Comment
 
 from qatrack.attachments.models import Attachment
+from qatrack.qa import models
 from qatrack.qa.models import Frequency, TestListInstance
 from qatrack.qa.tests import utils
+from qatrack.qatrack_core import scheduling
 from qatrack.reports import qc
+from qatrack.reports.models import SavedReport
 from qatrack.units.models import Site as USite
 
 
@@ -448,6 +452,110 @@ class TestDueDateReport(TestCase):
             _("Perform")
         ])
         assert header_count == 2
+
+
+class TestDueStatusFilter(TestCase):
+    """The Due Status filter on the two due date reports (#820)"""
+
+    def setUp(self):
+        self.user = User.objects.create_user("user", "a@b.com", "password")
+        self.site = USite.objects.create(name="site", slug="site")
+        self.unit = utils.create_unit(site=self.site)
+        midday = timezone.localtime(timezone.now()).replace(hour=12, minute=0, second=0, microsecond=0)
+        freq = utils.create_frequency(interval=7, window_end=3)
+        self.utcs = {}
+        for status, days in [(scheduling.NOT_DUE, 2), (scheduling.DUE, -1), (scheduling.OVERDUE, -5)]:
+            utc = utils.create_unit_test_collection(unit=self.unit, frequency=freq)
+            utc.set_due_date(midday + timezone.timedelta(days=days))
+            utc = models.UnitTestCollection.objects.get(pk=utc.pk)
+            assert utc.due_status() == status
+            self.utcs[status] = utc
+
+    def rows(self, report):
+        report.report_format = "html"
+        context = report.get_context()
+        return {row['utc'].pk for site, rows in context['sites_data'] for row in rows}
+
+    def pks(self, *statuses):
+        return {self.utcs[s].pk for s in statuses}
+
+    def test_due_and_overdue_unset_is_unchanged(self):
+        expected = self.pks(scheduling.DUE, scheduling.OVERDUE)
+        assert self.rows(qc.DueAndOverdueQCReport()) == expected
+        assert self.rows(qc.DueAndOverdueQCReport(report_opts={'due_status': []})) == expected
+
+    def test_due_and_overdue_each_status(self):
+        for status in [scheduling.DUE, scheduling.OVERDUE]:
+            rep = qc.DueAndOverdueQCReport(report_opts={'due_status': [status]})
+            assert self.rows(rep) == self.pks(status)
+
+    def test_due_and_overdue_both_statuses(self):
+        rep = qc.DueAndOverdueQCReport(report_opts={'due_status': [scheduling.DUE, scheduling.OVERDUE]})
+        assert self.rows(rep) == self.pks(scheduling.DUE, scheduling.OVERDUE)
+
+    def test_due_and_overdue_does_not_offer_not_due(self):
+        rep = qc.DueAndOverdueQCReport(report_opts={'due_status': [scheduling.NOT_DUE]})
+        assert not rep.filter_set.form.is_valid()
+        assert 'due_status' in rep.filter_set.form.errors
+
+    def test_next_due_unset_is_unchanged(self):
+        expected = self.pks(scheduling.NOT_DUE, scheduling.DUE, scheduling.OVERDUE)
+        assert self.rows(qc.NextDueDatesReport()) == expected
+        assert self.rows(qc.NextDueDatesReport(report_opts={'due_status': []})) == expected
+
+    def test_next_due_each_status(self):
+        for status in [scheduling.NOT_DUE, scheduling.DUE, scheduling.OVERDUE]:
+            rep = qc.NextDueDatesReport(report_opts={'due_status': [status]})
+            assert self.rows(rep) == self.pks(status)
+
+    def test_next_due_combination(self):
+        rep = qc.NextDueDatesReport(report_opts={'due_status': [scheduling.NOT_DUE, scheduling.OVERDUE]})
+        assert self.rows(rep) == self.pks(scheduling.NOT_DUE, scheduling.OVERDUE)
+
+    def test_site_with_nothing_selected_is_left_out(self):
+        other = USite.objects.create(name="other", slug="other")
+        utc = utils.create_unit_test_collection(unit=utils.create_unit(site=other))
+        utc.set_due_date(timezone.now() + timezone.timedelta(days=10))
+
+        rep = qc.NextDueDatesReport(report_opts={'due_status': [scheduling.OVERDUE]})
+        rep.report_format = "html"
+        assert [site for site, rows in rep.get_context()['sites_data']] == ["site"]
+
+        rep = qc.NextDueDatesReport()
+        rep.report_format = "html"
+        assert [site for site, rows in rep.get_context()['sites_data']] == ["other", "site"]
+
+    def test_details_show_selected_statuses(self):
+        rep = qc.DueAndOverdueQCReport(report_opts={'due_status': [scheduling.DUE, scheduling.OVERDUE]})
+        rep.report_format = "csv"
+        details = dict(rep.get_report_details())
+        assert details[_("Due Status")] == "%s, %s" % (_("Due"), _("Overdue"))
+
+        table = rep.to_table(rep.get_context())
+        assert [_("Due Status") + ":", "%s, %s" % (_("Due"), _("Overdue"))] in table
+
+    def test_details_unset(self):
+        rep = qc.NextDueDatesReport()
+        rep.report_format = "csv"
+        assert dict(rep.get_report_details())[_("Due Status")] == ""
+
+    def test_saved_report_without_due_status_still_runs(self):
+        for report_type, expected in [
+            (qc.DueAndOverdueQCReport.report_type, self.pks(scheduling.DUE, scheduling.OVERDUE)),
+            (qc.NextDueDatesReport.report_type, self.pks(scheduling.NOT_DUE, scheduling.DUE, scheduling.OVERDUE)),
+        ]:
+            # filters as saved before the Due Status filter existed
+            sr = SavedReport.objects.create(
+                report_type=report_type,
+                report_format="pdf",
+                title="title",
+                filters={'unit__site': [], 'unit': [], 'frequency': [], 'assigned_to': [], 'active': None},
+                created_by=self.user,
+                modified_by=self.user,
+            )
+            rep = sr.get_report()
+            assert self.rows(rep) == expected
+            rep.to_html()
 
 
 class TestAssignedQCReport(TestCase):

@@ -9,11 +9,18 @@ from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _l
 
 from qatrack.qa import models
+from qatrack.qatrack_core import scheduling
 from qatrack.qatrack_core.dates import parse_date
 from qatrack.qatrack_core.utils import relative_dates
 from qatrack.service_log import models as sl_models
 from qatrack.units import models as umodels
 from qatrack.units.forms import unit_site_unit_type_choices, utc_choices
+
+DUE_STATUS_CHOICES = [
+    (scheduling.NOT_DUE, _l("Not Due")),
+    (scheduling.DUE, _l("Due")),
+    (scheduling.OVERDUE, _l("Overdue")),
+]
 
 
 class NonNullBooleanFilter(django_filters.filters.BooleanFilter):
@@ -258,6 +265,17 @@ class UnitTestCollectionFilter(BaseReportFilterSet):
         return qs
 
 
+class DueAndOverdueFilter(UnitTestCollectionFilter):
+
+    # Not in Meta.fields: due status is worked out from the due date and the
+    # frequency's window, not stored, so the report filters by it in Python.
+    due_status = django_filters.filters.MultipleChoiceFilter(
+        label=_l("Due Status"),
+        choices=[c for c in DUE_STATUS_CHOICES if c[0] != scheduling.NOT_DUE],
+        help_text=_l("Use this filter to limit report to QC which is Due or Overdue (leave blank to include both)"),
+    )
+
+
 class AssignedQCDetailsFilter(UnitTestCollectionFilter):
 
     refs_tols = django_filters.filters.ChoiceFilter(
@@ -365,6 +383,14 @@ class UnitTestCollectionSchedulingFilter(BaseReportFilterSet):
         label=_l("Active"),
         help_text=_l("Select whether you want to include assignments which are Active, Inactive, or Both"),
         initial='2',
+    )
+
+    due_status = django_filters.filters.MultipleChoiceFilter(
+        label=_l("Due Status"),
+        choices=DUE_STATUS_CHOICES,
+        help_text=_l(
+            "Use this filter to limit report to QC which is Not Due, Due or Overdue (leave blank to include all)"
+        ),
     )
 
     class Meta:

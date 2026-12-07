@@ -16,6 +16,10 @@ class DueDatesReportMixin(filters.UnitTestCollectionFilterDetailsMixin):
 
     category = _l("QC")
 
+    def get_due_status_details(self, val):
+        labels = dict(filters.DUE_STATUS_CHOICES)
+        return (_("Due Status"), ", ".join(str(labels[status]) for status in val or []))
+
     def get_queryset(self):
         qs = models.UnitTestCollection.objects.select_related(
             "assigned_to",
@@ -33,6 +37,10 @@ class DueDatesReportMixin(filters.UnitTestCollectionFilterDetailsMixin):
 
         sites_data = []
 
+        # due status isn't stored, so it is checked here, row by row, with the
+        # same calculation the rest of QATrack+ uses
+        due_status = self.filter_set.form.cleaned_data.get("due_status")
+
         for site in sites:
 
             if site:  # site can be None here since not all units may have a site
@@ -46,6 +54,9 @@ class DueDatesReportMixin(filters.UnitTestCollectionFilterDetailsMixin):
             ).order_by("due_date", "unit__%s" % settings.ORDER_UNITS_BY)
 
             for utc in utcs:
+
+                if due_status and utc.due_status() not in due_status:
+                    continue
 
                 window = utc.window()
                 if window:
@@ -61,6 +72,10 @@ class DueDatesReportMixin(filters.UnitTestCollectionFilterDetailsMixin):
                     'assigned_to': utc.assigned_to.name,
                     'link': self.make_url(utc.get_absolute_url(), plain=True),
                 })
+
+            if due_status and not sites_data[-1][-1]:
+                # nothing at this site has the selected due status
+                sites_data.pop()
 
         context['sites_data'] = sites_data
 
@@ -117,7 +132,7 @@ class DueAndOverdueQCReport(DueDatesReportMixin, BaseReport):
 
     report_type = "due_and_overdue"
     name = _l("Due and Overdue QC")
-    filter_class = filters.UnitTestCollectionFilter
+    filter_class = filters.DueAndOverdueFilter
     description = mark_safe(_l("This report shows QC tests which are currently due or overdue"))
 
     category = _l("Scheduling")

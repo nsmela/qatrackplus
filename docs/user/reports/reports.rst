@@ -521,6 +521,10 @@ Site (optional)
 Unit (optional)
     Filter your results to one or more :ref:`Unit <units_admin>`'s.
 
+Due Status (optional)
+    Filter your results to QC which is Not Due, Due, and/or Overdue.  Leave
+    it blank to include all of them.
+
 
 .. _reports-due_overdue:
 
@@ -545,6 +549,10 @@ Site (optional)
 
 Unit (optional)
     Filter your results to one or more :ref:`Unit <units_admin>`'s.
+
+Due Status (optional)
+    Filter your results to QC which is Due, or to QC which is Overdue.  Leave
+    it blank to include both.
 
 
 Service Log
