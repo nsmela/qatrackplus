@@ -1,5 +1,7 @@
 {% load i18n static %}
-<tr class="tl-member-item tl-test-row {% if is_empty %}empty-form{% endif %}"
+{# a row with errors after a failed save: marked, and pointing at its entries in the formset errors above the table #}
+<tr class="tl-member-item tl-test-row {% if is_empty %}empty-form{% endif %}{% if inline_admin_form.form.builder_error_ids %} tl-row-has-errors{% endif %}"
+    {% if inline_admin_form.form.builder_error_ids %}aria-invalid="true" aria-describedby="{{ inline_admin_form.form.builder_error_ids }}"{% endif %}
     id="{{ prefix }}-{% if not is_empty %}{{ index }}{% else %}empty{% endif %}"
     data-test-id="{{ test_meta.id }}"
     data-prefix="{{ prefix }}"

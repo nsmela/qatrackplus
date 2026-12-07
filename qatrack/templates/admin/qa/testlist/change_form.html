@@ -366,12 +366,24 @@
     {% for inline_admin_formset in inline_admin_formsets %}
       {% if inline_admin_formset.formset.prefix == "testlistmembership_set" or inline_admin_formset.formset.prefix == "children" %}
         {% for field in inline_admin_formset.formset.management_form %}{{ field }}{% endfor %}
-        {% if inline_admin_formset.formset.non_form_errors %}
+        {# After a failed save, also each row's own errors, under the row's name; the row #}
+        {# points at its entries (aria-describedby). A row whose test or sublist couldn't #}
+        {# be found isn't drawn: the formset's errors say so (prepare_builder_formsets_for_redraw). #}
+        {% with row_errors=inline_admin_formset.formset.builder_row_errors %}
+        {% if inline_admin_formset.formset.non_form_errors or row_errors %}
           <div class="tl-formset-errors" id="tl-{{ inline_admin_formset.formset.prefix }}-errors" role="alert">
             <i class="fa fa-exclamation-circle" aria-hidden="true"></i>
-            {{ inline_admin_formset.formset.non_form_errors }}
+            <div class="tl-formset-errors-lists">
+              {{ inline_admin_formset.formset.non_form_errors }}
+              {% if row_errors %}
+                <ul class="errorlist tl-row-errorlist">
+                  {% for entry in row_errors %}<li id="{{ entry.id }}">{{ entry.message }}</li>{% endfor %}
+                </ul>
+              {% endif %}
+            </div>
           </div>
         {% endif %}
+        {% endwith %}
       {% endif %}
     {% endfor %}
 

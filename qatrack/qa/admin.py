@@ -1610,13 +1610,144 @@ class SublistForm(DiscardRemovedNewRowMixin, forms.ModelForm):
         self._sublist_meta_cache = value
 
 
+# The Test List builder's two formsets: prefix -> (kind, the field holding the row's test or sublist)
+BUILDER_FORMSETS = {"testlistmembership_set": ("test", "test"), "children": ("sublist", "child")}
+
+
+def _builder_row_name(form, kind):
+    """The name the builder shows for a row, or None when its test or sublist can't be found."""
+    if kind == "test":
+        meta = form.test_meta
+        return meta["display_name"] if meta else None
+    meta = form.sublist_meta
+    return _("Sublist %(name)s") % {"name": meta["child_name"]} if meta else None
+
+
+def _renumber_builder_formset(formset, kept):
+    """Keep only the forms in ``kept``, numbered 0, 1, 2… in the same order.
+
+    The posted data is renumbered with them (each form reads its values by its
+    prefix), so the re-drawn rows, their inputs and TOTAL_FORMS agree, and
+    posting the page again as drawn sends exactly those rows. The forms keep
+    the errors they were already validated with.
+    """
+    pattern = re.compile(r"^%s-\d+-" % re.escape(formset.prefix))
+    old = formset.data
+    data = old.copy()
+    for key in list(data.keys()):
+        if pattern.match(key):
+            del data[key]
+    for index, form in enumerate(kept):
+        old_prefix = form.add_prefix("")
+        new_prefix = "%s-%d-" % (formset.prefix, index)
+        for key in old.keys():
+            if key.startswith(old_prefix):
+                new_key = new_prefix + key[len(old_prefix):]
+                if hasattr(old, "getlist"):
+                    data.setlist(new_key, old.getlist(key))
+                else:
+                    data[new_key] = old[key]
+    data[formset.management_form.add_prefix(forms.formsets.TOTAL_FORM_COUNT)] = str(len(kept))
+
+    formset.data = data
+    for index, form in enumerate(kept):
+        form.data = data
+        form.prefix = formset.add_prefix(index)
+        form._bound_fields_cache = {}
+    formset.forms = kept
+    formset._errors = [form.errors for form in kept]
+    for cached in ("management_form", "_deleted_form_indexes", "_ordering"):
+        formset.__dict__.pop(cached, None)
+
+
+def prepare_builder_formsets_for_redraw(formsets):
+    """Get the Test List builder's formsets ready to be drawn again after a failed save.
+
+    The builder draws a row only for a test or sublist it can find. A posted row
+    whose test or sublist doesn't exist (or wasn't chosen) can't be drawn, so it is
+    dropped from its formset, and the formset's errors say so, naming the row by
+    its position. So are the blank rows the builder never draws (the spare extra
+    form, a new row removed before saving), silently: they would be skipped on
+    save anyway. The other rows' errors are listed with the formset's errors too,
+    each under the row's name (``formset.builder_row_errors``), and the row points
+    at them (``form.builder_error_ids``): the builder's rows have no visible
+    inputs for an error to sit beside.
+    """
+    builders = []
+    for formset in formsets:
+        if formset.prefix in BUILDER_FORMSETS and formset.is_bound and formset.management_form.is_valid():
+            builders.append(formset)
+
+    # positions, as the builder orders its rows: every row that's saved or was
+    # filled in and not removed, by its order (one that isn't a number goes last)
+    rows = []
+    for formset in builders:
+        initial = formset.initial_form_count()
+        for i, form in enumerate(formset.forms):
+            if _posted_delete(form.data, form.prefix) or (i >= initial and not form.has_changed()):
+                continue
+            order = _int_param(form.data.get(form.add_prefix("order")))
+            rows.append((order is None, order or 0, len(rows), form))
+    position = {id(form): n for n, (_, _, _, form) in enumerate(sorted(rows, key=lambda r: r[:3]), start=1)}
+
+    for formset in builders:
+        kind, field = BUILDER_FORMSETS[formset.prefix]
+        initial = formset.initial_form_count()
+        kept, dropped = [], []
+        for i, form in enumerate(formset.forms):
+            if i >= initial and _builder_row_name(form, kind) is None:
+                if form.errors and id(form) in position:
+                    posted = form.data.get(form.add_prefix(field)) or ""
+                    params = {"row": position[id(form)], "id": posted}
+                    if kind == "test" and posted:
+                        msg = _("Row %(row)s: no test with ID %(id)s could be found, so that row was removed.")
+                    elif kind == "test":
+                        msg = _("Row %(row)s: no test was chosen, so that row was removed.")
+                    elif posted:
+                        msg = _(
+                            "Row %(row)s: no test list with ID %(id)s could be found to use as a sublist, "
+                            "so that row was removed."
+                        )
+                    else:
+                        msg = _("Row %(row)s: no sublist was chosen, so that row was removed.")
+                    dropped.append(msg % params)
+                continue
+            kept.append(form)
+        if len(kept) != len(formset.forms):
+            _renumber_builder_formset(formset, kept)
+        formset.non_form_errors().extend(dropped)
+
+        formset.builder_row_errors = []
+        for form in kept:
+            form.builder_error_ids = ""
+            if not form.errors:
+                continue
+            name = _builder_row_name(form, kind) or _("Row %(row)s") % {"row": position.get(id(form), "?")}
+            messages = [_("%(row)s: %(error)s") % {"row": name, "error": e} for e in form.non_field_errors()]
+            for bound_field in form:
+                for error in bound_field.errors:
+                    messages.append(
+                        _("%(row)s (%(field)s): %(error)s") % {
+                            "row": name,
+                            "field": bound_field.label,
+                            "error": error,
+                        }
+                    )
+            ids = []
+            for n, message in enumerate(messages):
+                ids.append("tl-row-error-%s-%d" % (form.prefix, n))
+                formset.builder_row_errors.append({"id": ids[-1], "message": message})
+            form.builder_error_ids = " ".join(ids)
+
+
 class TestListMembershipInline(QCInlineModeMixin, DynamicRawIDMixin, admin.TabularInline):
 
     model = models.TestListMembership
     formset = TestListMembershipInlineFormSet
     form = TestListMembershipForm
-    # one spare blank row; admin's "Add another" adds more when it's used
-    extra = 1
+    # no blank rows: the builder adds rows over HTMX at index TOTAL_FORMS, and a
+    # blank row it never draws would leave TOTAL_FORMS one ahead of its rows
+    extra = 0
     classic_extra = 5  # classic mode: five blank rows to type test ids into, as before
     template = "admin/qa/testlistmembership/edit_inline/tabular.html"
     readonly_fields = (macro_name,)
@@ -1669,13 +1800,14 @@ class TestListMembershipInline(QCInlineModeMixin, DynamicRawIDMixin, admin.Tabul
         return formset
 
 
-class SublistInline(DynamicRawIDMixin, admin.TabularInline):
+class SublistInline(QCInlineModeMixin, DynamicRawIDMixin, admin.TabularInline):
 
     model = models.Sublist
     fk_name = "parent"
     formset = SublistInlineFormSet
     form = SublistForm
-    extra = 1
+    extra = 0  # as TestListMembershipInline: the builder adds its rows itself
+    classic_extra = 1  # classic mode: one blank row, as before
     template = "admin/qa/testlistmembership/edit_inline/tabular.html"
     dynamic_raw_id_fields = ("child",)
 
@@ -2853,6 +2985,14 @@ class TestListAdmin(QCAdminDesignMixin, SaveUserMixin, SaveInlineAttachmentUserM
         context["tl_saveas_retry"] = save_as_retry
         context["tl_can_assign_machine"] = request.user.has_perm("qa.add_unittestcollection")
         return super().render_change_form(request, context, add=add, change=change, form_url=form_url, obj=obj)
+
+    def get_inline_formsets(self, request, formsets, inline_instances, obj=None):
+        # A failed save is drawn again: the builder's rows must match its formsets,
+        # and each row's errors need a place to show (prepare_builder_formsets_for_redraw).
+        # Before the page's error count, which Django takes after this.
+        if request.method == "POST" and not qc_admin_classic():
+            prepare_builder_formsets_for_redraw(formsets)
+        return super().get_inline_formsets(request, formsets, inline_instances, obj)
 
     def response_add(self, request, obj, post_url_continue=None):
         if not self._is_save_as_new(request) or IS_POPUP_VAR in request.POST:
