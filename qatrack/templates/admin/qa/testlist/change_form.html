@@ -366,12 +366,31 @@
     {% for inline_admin_formset in inline_admin_formsets %}
       {% if inline_admin_formset.formset.prefix == "testlistmembership_set" or inline_admin_formset.formset.prefix == "children" %}
         {% for field in inline_admin_formset.formset.management_form %}{{ field }}{% endfor %}
-        {% if inline_admin_formset.formset.non_form_errors %}
+        {# After a failed save, also each row's own errors, under the row's name; the row #}
+        {# points at its entries (aria-describedby). A row whose test or sublist couldn't #}
+        {# be found isn't drawn, and its entry says so (prepare_builder_formsets_for_redraw). #}
+        {% with row_errors=inline_admin_formset.formset.builder_row_errors stale=inline_admin_formset.formset.builder_stale %}
+        {% if inline_admin_formset.formset.non_form_errors or row_errors or stale %}
           <div class="tl-formset-errors" id="tl-{{ inline_admin_formset.formset.prefix }}-errors" role="alert">
             <i class="fa fa-exclamation-circle" aria-hidden="true"></i>
-            {{ inline_admin_formset.formset.non_form_errors }}
+            <div class="tl-formset-errors-lists">
+              {{ inline_admin_formset.formset.non_form_errors }}
+              {% if stale %}
+                {# the posted saved rows no longer match the list: the rows below can't be trusted #}
+                <ul class="errorlist tl-stale-errorlist">
+                  <li>{% trans "This test list was changed somewhere else after this page was loaded, so nothing was saved." %}
+                    <a href="{{ request.get_full_path }}">{% trans "Reload the page to see the test list as it is now, then make your changes again." %}</a></li>
+                </ul>
+              {% endif %}
+              {% if row_errors %}
+                <ul class="errorlist tl-row-errorlist">
+                  {% for entry in row_errors %}<li id="{{ entry.id }}">{{ entry.message }}</li>{% endfor %}
+                </ul>
+              {% endif %}
+            </div>
           </div>
         {% endif %}
+        {% endwith %}
       {% endif %}
     {% endfor %}
 

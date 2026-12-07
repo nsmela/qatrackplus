@@ -1820,6 +1820,14 @@ ul.messagelist li.error {
   font-size: 14px;
   font-weight: 600;
 }
+/* The formset's own errors, then each row's (one list under the other, beside the icon) */
+.tl-formset-errors-lists { flex: 1 1 auto; min-width: 0; }
+.tl-formset-errors-lists ul.errorlist + ul.errorlist { margin-top: 4px; }
+/* A row with errors after a failed save (listed in .tl-formset-errors): a red edge,
+   down the test row's first cell or along the sublist card */
+#tl-tests-tbody > tr.tl-test-row.tl-row-has-errors > td:first-child { box-shadow: inset 3px 0 0 #dd4b39; }
+#tl-tests-tbody > tr.tl-test-row.tl-row-has-errors > td { background: #fdf6f5; }
+.tl-sublist-row.tl-row-has-errors .tl-sublist-card { border-color: #e8c4be; border-left: 3px solid #dd4b39; }
 
 {% include "admin/qa/shared/_changelist_css.html" %}
 /* ---- Changelist: Test List columns (shared list styles: admin/qa/shared/_changelist_css.html) ---- */
