@@ -14,6 +14,44 @@ from django_auth_adfs.backend import AdfsAuthCodeBackend
 from qatrack.accounts.models import ActiveDirectoryGroupMap, DefaultGroup
 
 
+def differs_only_in_case(a, b):
+    """True if the two usernames are the same apart from letter case, on any database."""
+    return a.lower() == b.lower()
+
+
+def find_existing_user(username, logger):
+    """
+    Returns the existing user a directory username belongs to, or None if there is none.
+
+    Directories don't always give a username in the same letter case as the account that
+    was set up by hand before the site switched to them (`JSmith` for `jsmith`), and an exact
+    lookup would then create a second account for the same person (#772). So the match
+    ignores letter case. An exact match wins if there is one; if several accounts differ
+    only in case and none matches exactly, there is no safe choice, so this logs a warning
+    and returns None.
+
+    ``iexact`` folds case differently on each database (PostgreSQL's UPPER() turns the
+    dotless ``ı`` into ``I``, MySQL collations can ignore accents), so its matches are
+    checked again in Python and only those that differ in letter case alone are kept.
+    """
+    matches = [
+        user for user in User.objects.filter(username__iexact=username)
+        if differs_only_in_case(user.username, username)
+    ]
+    for user in matches:
+        if user.username == username:
+            return user
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        logger.warning(
+            "Username %s matches more than one existing account ignoring letter case (%s), "
+            "so none of them was used. Merge the duplicates to fix this." %
+            (username, ", ".join(u.username for u in matches))
+        )
+    return None
+
+
 class QATrackAccountBackend(ModelBackend):
 
     def __init__(self, *args, **kwargs):
@@ -155,8 +193,10 @@ class ActiveDirectoryGroupMembershipSSLBackend:
 
         try:
             self.logger.debug("Looking for existing user with username: %s" % username)
-            user = User.objects.get(username=username)
-            self.logger.debug("Found existing user with username: %s" % username)
+            user = find_existing_user(username, self.logger)
+            if user is None:
+                raise User.DoesNotExist
+            self.logger.debug("Found existing user with username: %s" % user.username)
         except User.DoesNotExist:
             self.logger.debug("No existing user with username: %s" % username)
             user = User(username=username, is_staff=False, is_superuser=False)
@@ -254,9 +294,11 @@ class WindowsIntegratedAuthenticationBackend(ModelBackend):
         # instead we use get_or_create when creating unknown users since it has
         # built-in safeguards for multiple threads.
         if self.create_unknown_user:
-            user, created = User.objects.get_or_create(username=username)
-            if created:
-                user = self.configure_user(user)
+            user = find_existing_user(username, logging.getLogger('auth.WindowsIntegratedAuthenticationBackend'))
+            if user is None:
+                user, created = User.objects.get_or_create(username=username)
+                if created:
+                    user = self.configure_user(user)
         else:
             try:
                 user = User.objects.get(username=username)
@@ -343,6 +385,11 @@ class QATrackAdfsAuthCodeBackend(AdfsAuthCodeBackend):
                 raise PermissionDenied
 
         username = self.clean_username(username)
+        # django-auth-adfs looks the user up by exact username, so hand it the existing
+        # account's username when it differs only in letter case.
+        existing = find_existing_user(username, logger)
+        if existing is not None:
+            username = existing.username
         claims[adfs_settings.USERNAME_CLAIM] = username
 
         return super().create_user(claims)

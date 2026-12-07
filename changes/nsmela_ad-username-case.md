@@ -1,0 +1,1 @@
+* **Accounts**: Signing in through Active Directory, AD FS or Windows integrated authentication with a username that differs only in letter case from an existing account (`JSmith` for `jsmith`) now uses that account instead of creating a second one ([#772](https://github.com/qatrackplus/qatrackplus/issues/772)).

@@ -1,3 +1,4 @@
+import logging
 from unittest import mock
 
 import pytest
@@ -7,12 +8,13 @@ from django.test import TestCase
 from django.test.utils import override_settings
 from django_auth_adfs.backend import AdfsAuthCodeBackend
 
-from qatrack.accounts import models
+from qatrack.accounts import backends, models
 from qatrack.accounts.admin import AdminFilter
 from qatrack.accounts.backends import ActiveDirectoryGroupMembershipSSLBackend as ADBack
 from qatrack.accounts.backends import (
     QATrackAccountBackend,
     QATrackAdfsAuthCodeBackend,
+    WindowsIntegratedAuthenticationBackend,
 )
 from qatrack.qa.tests import utils
 
@@ -211,3 +213,93 @@ class TestADFSCreateUser(TestCase):
         # QATrack+ overrides authenticate to swallow PermissionDenied -> None
         with mock.patch.object(AdfsAuthCodeBackend, "authenticate", side_effect=PermissionDenied):
             assert self.backend.authenticate(authorization_code="x") is None
+
+
+class TestExistingUserIsReused(TestCase):
+    """A directory username that differs from a local one only in letter case signs in to the
+    local account instead of creating a second one (#772)."""
+
+    def ad_backend(self):
+        # python-ldap is optional, and only the constructor touches it.
+        with mock.patch("qatrack.accounts.backends.ldap", create=True):
+            return ADBack()
+
+    def ad_attrs(self):
+        return {'email': "", 'first_name': "", 'last_name': "", 'member_of': set()}
+
+    def test_ad_reuses_account_differing_in_case(self):
+        existing = User.objects.create_user("jsmith")
+        user = self.ad_backend().get_or_create_user("JSmith", self.ad_attrs())
+        assert user.pk == existing.pk
+        assert User.objects.filter(username__iexact="jsmith").count() == 1
+
+    def test_ad_prefers_exact_match(self):
+        User.objects.create_user("jsmith")
+        exact = User.objects.create_user("JSmith")
+        user = self.ad_backend().get_or_create_user("JSmith", self.ad_attrs())
+        assert user.pk == exact.pk
+
+    def test_ad_ambiguous_match_creates_as_before_and_warns(self):
+        User.objects.create_user("jsmith")
+        User.objects.create_user("JSMITH")
+        backend = self.ad_backend()
+        with self.assertLogs(backend.logger, level="WARNING"):
+            user = backend.get_or_create_user("JSmith", self.ad_attrs())
+        assert user.username == "JSmith"
+        assert User.objects.filter(username__iexact="jsmith").count() == 3
+
+    def test_ad_creates_unknown_user(self):
+        user = self.ad_backend().get_or_create_user("newuser", self.ad_attrs())
+        assert user.username == "newuser"
+
+    def test_windows_integrated_reuses_account_differing_in_case(self):
+        existing = User.objects.create_user("jsmith")
+        backend = WindowsIntegratedAuthenticationBackend()
+        with mock.patch.object(backend, "configure_user") as configure:
+            user = backend.authenticate(None, username="JSmith")
+        assert user.pk == existing.pk
+        configure.assert_not_called()
+        assert User.objects.filter(username__iexact="jsmith").count() == 1
+
+    def test_adfs_reuses_account_differing_in_case(self):
+        existing = User.objects.create_user("jdoe")
+        user = QATrackAdfsAuthCodeBackend().create_user({"winaccountname": "JDoe", "group": []})
+        assert user.pk == existing.pk
+        assert User.objects.filter(username__iexact="jdoe").count() == 1
+
+    def test_adfs_prefers_exact_match(self):
+        User.objects.create_user("jdoe")
+        exact = User.objects.create_user("JDoe")
+        user = QATrackAdfsAuthCodeBackend().create_user({"winaccountname": "JDoe", "group": []})
+        assert user.pk == exact.pk
+
+    def test_ad_does_not_reuse_account_differing_by_dotless_i(self):
+        existing = User.objects.create_user("admin")
+        user = self.ad_backend().get_or_create_user("admın", self.ad_attrs())
+        assert user.pk != existing.pk
+        assert user.username == "admın"
+
+    def test_matches_the_database_folds_but_python_does_not_are_dropped(self):
+        """PostgreSQL's UPPER() makes `admın` (dotless i) iexact-match `admin`; SQLite
+        doesn't, so the query's result is patched to what PostgreSQL would return."""
+        existing = User.objects.create_user("admin")
+        users_before = User.objects.count()
+        real_filter = User.objects.filter
+
+        def filter_as_postgresql(*args, **kwargs):
+            if "username__iexact" in kwargs:
+                return [existing]
+            return real_filter(*args, **kwargs)
+
+        with mock.patch.object(User.objects, "filter", side_effect=filter_as_postgresql):
+            assert backends.find_existing_user("admın", logging.getLogger(__name__)) is None
+            assert backends.find_existing_user("ADMIN", logging.getLogger(__name__)) == existing
+            user = self.ad_backend().get_or_create_user("admın", self.ad_attrs())
+        assert user.pk != existing.pk
+        assert User.objects.count() == users_before + 1
+
+    def test_differs_only_in_case(self):
+        assert backends.differs_only_in_case("jsmith", "JSmith")
+        assert not backends.differs_only_in_case("admin", "admın")
+        assert not backends.differs_only_in_case("strasse", "STRAßE")
+        assert not backends.differs_only_in_case("sam", "ſam")
