@@ -1,0 +1,1 @@
+* **QA**: When performing, editing or continuing a test list that has composite tests, click the refresh button beside *Calculations Complete* to recalculate every composite test without changing a value ([#707](https://github.com/qatrackplus/qatrackplus/issues/707)).

@@ -866,6 +866,49 @@ class TestPerformQC(BaseQATests):
         assert models.TestInstance.objects.get(unit_test_info__test__type="scomposite").string_value == "testchoiceb"
         assert models.TestInstance.objects.get(unit_test_info__test__type="multchoice").string_value == "choiceb"
 
+    def test_recalculate_composites_on_demand(self):
+        """The recalculate button beside the calculation status reruns the composite tests (#707)"""
+
+        def composite_is(expected):
+            def check():
+                value = self.driver.find_element(By.ID, "id_form-2-value").get_attribute("value")
+                return value != "" and float(value) == expected
+            return check
+
+        def calculations_idle():
+            # no request running and none queued: the status label is back to "Calculations Complete"
+            self.wait_for_ajax()
+            self.wait.until(
+                e_c.presence_of_element_located((By.CSS_SELECTOR, ".qa-calc-status.label-info")),
+                "calculations to finish",
+            )
+
+        self.login()
+        self.open(self.url)
+        inputs = self.wait_for_elements(By.CLASS_NAME, "qa-input", minimum=2)[:2]
+        # The button is shown by the page script, which require.js can run after the inputs exist
+        button = self.wait.until(
+            e_c.visibility_of_element_located((By.CSS_SELECTOR, ".qa-recalc")),
+            "the recalculate button to be shown",
+        )
+        inputs[0].send_keys(1)
+        inputs[1].send_keys(2)
+        inputs[1].send_keys(Keys.TAB)
+        self.wait_until(composite_is(5), "the composite to be calculated from the inputs")
+        calculations_idle()
+
+        # Nothing on the page changes, so only a rerun can pick up the new procedure
+        models.Test.objects.filter(pk=self.tcomp.pk).update(calculation_procedure="result = test1 + test2 + 10")
+        assert composite_is(5)()
+        self.click_by_css_selector(".qa-recalc")
+        self.wait_until(composite_is(13), "the composite to be recalculated after a click")
+        calculations_idle()
+
+        models.Test.objects.filter(pk=self.tcomp.pk).update(calculation_procedure="result = test1 + test2 + 20")
+        assert composite_is(13)()
+        button.send_keys(Keys.ENTER)
+        self.wait_until(composite_is(23), "the composite to be recalculated after pressing Enter")
+
     def test_perform_ok_therapist(self):
         """Ensure that no failed tests on load and 3 "NO TOL" tests present"""
 

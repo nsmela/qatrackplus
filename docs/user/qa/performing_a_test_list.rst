@@ -85,6 +85,11 @@ are shown in blue.
 
    Example test list
 
+Composite tests are recalculated whenever one of the values they depend on
+changes. To rerun all of them without changing a value, click the refresh
+button beside *Calculations Complete* in the top right hand portion of the
+form for entering QC data.
+
 
 Viewing test procedures
 ~~~~~~~~~~~~~~~~~~~~~~~

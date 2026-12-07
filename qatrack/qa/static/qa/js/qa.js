@@ -45,6 +45,7 @@ require(['jquery', 'lodash', 'moment', 'dropzone', 'autosize', 'cheekycheck', 'i
     var $calcStatus = $(".qa-calc-status");
     var $calcStatusSpinners = $calcStatus.find("i");
     var $calcStatusContent = $calcStatus.find("span");
+    var $recalc = $(".qa-recalc");
 
     var $autoSaveStatus = $(".qa-autosave-status");
     var $autoSaveStatusSpinners = $autoSaveStatus.find("i");
@@ -57,12 +58,14 @@ require(['jquery', 'lodash', 'moment', 'dropzone', 'autosize', 'cheekycheck', 'i
         $calcStatusSpinners.addClass("fa-spin fa-circle-o-notch").removeClass("fa-check-circle").attr("title", gettext("Calculating"));
         $calcStatusContent.html(gettext("Performing calculations..."));
         $calcStatus.removeClass("label-info").addClass("label-warning");
+        $recalc.prop("disabled", true);
     }
 
     function processing_off(){
         $calcStatusSpinners.removeClass("fa-spin fa-circle-o-notch").addClass("fa-check-circle").attr("title", gettext("Idle"));
         $calcStatusContent.html(gettext("Calculations Complete"));
         $calcStatus.removeClass("label-warning").addClass("label-info");
+        $recalc.prop("disabled", false);
     }
 
     function autosaving_on(){
@@ -906,6 +909,15 @@ require(['jquery', 'lodash', 'moment', 'dropzone', 'autosize', 'cheekycheck', 'i
                 }).join("");
                 $("#tli-attachment-names").html(fnames);
             });
+
+            // let the user rerun all composite tests without changing a value
+            if (self.composites.length > 0){
+                $recalc.show().on("click", function(){
+                    if (window.init_task_count <= 0){
+                        self.calculate_composites();
+                    }
+                });
+            }
 
             // only set default values if not editing an existing tli and not loading an autosave
             var set_defaults = !(window.editing_tli > 0 || window.has_errors || self.autosave_id);
