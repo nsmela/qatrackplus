@@ -392,7 +392,7 @@ def autoreviewruleset_cache(rule_id):
 
 def set_active_unit_test_collections_for_unit_cache(unit: Unit) -> QuerySet:
     """Set the cached queryset for active unit test collections for a unit"""
-    qs = UnitTestCollection.objects.filter(unit=unit, active=True).order_by('name')
+    qs = UnitTestCollection.objects.filter(unit=unit, active=True).order_by('name', 'pk')
     cache.set(settings.CACHE_ACTIVE_UTCS_FOR_UNIT_.format(unit.id), qs)
     return qs
 

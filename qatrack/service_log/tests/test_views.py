@@ -3,8 +3,10 @@ from unittest import mock
 
 from django.contrib.auth.models import Permission, User
 from django.core.serializers.json import DjangoJSONEncoder
+from django.db import connection
 from django.db.models import Q
 from django.test import RequestFactory, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -266,7 +268,9 @@ class TestCreateServiceEvent(TestCase):
             list(response.context_data['form'].fields['service_area_field'].queryset.values_list('id', 'name'))
         )
 
-        utc_initialed_by = qa_models.UnitTestCollection.objects.filter(unit_id=unit.pk, active=True)
+        utc_initialed_by = qa_models.UnitTestCollection.objects.filter(
+            unit_id=unit.pk, active=True,
+        ).order_by('name', 'pk')
         utc_ib_list = (('', '---------'),)
         for utc_ib in utc_initialed_by:
             utc_ib_list += ((utc_ib.id, '(%s) %s' % (utc_ib.frequency, utc_ib.name)),)
@@ -533,8 +537,8 @@ class TestCreateServiceEvent(TestCase):
         assert 'unit_test_collection' not in formset[0].initial
 
     def test_initial_rts_form_initiated_by_schedule(self):
-        """Initial RTS formset should have correct  QA set when being initiated
-        for a specific unit"""
+        """Initial RTS formset should have correct QA set in deterministic
+        order when being initiated from a service event schedule."""
 
         # create a schedule visible to our user
         group = create_group()
@@ -542,8 +546,9 @@ class TestCreateServiceEvent(TestCase):
         schedule.visible_to.add(group)
         self.user.groups.add(group)
 
-        # add RTS qa to the template. The test list also needs to be assigned
-        # to the unit in order for it to be populated in the form.
+        # add RTS qa (both a test list and a test list cycle, each assigned at
+        # two frequencies) to the template. The collections also need to be
+        # assigned to the unit in order for them to be populated in the form.
         tl = qa_utils.create_test_list()
         utc1 = qa_utils.create_unit_test_collection(
             unit=schedule.unit_service_area.unit, assigned_to=group, test_collection=tl
@@ -551,16 +556,40 @@ class TestCreateServiceEvent(TestCase):
         utc2 = qa_utils.create_unit_test_collection(
             unit=schedule.unit_service_area.unit, assigned_to=group, test_collection=tl
         )
+        tlc = qa_utils.create_cycle([tl])
+        utc_cycle1 = qa_utils.create_unit_test_collection(
+            unit=schedule.unit_service_area.unit, assigned_to=group, test_collection=tlc
+        )
+        utc_cycle2 = qa_utils.create_unit_test_collection(
+            unit=schedule.unit_service_area.unit, assigned_to=group, test_collection=tlc
+        )
         schedule.service_event_template.return_to_service_test_lists.add(tl)
+        schedule.service_event_template.return_to_service_cycles.add(tlc)
 
-        # ensure initial UTC's are set correctly based on template
+        # ensure initial UTCs are set in deterministic (name, pk) order based on template,
+        # and that the underlying UnitTestCollection queries carry an explicit ORDER BY
+        # (so PostgreSQL heap order cannot flip utc1/utc2).
         view = views.ServiceEventUpdateCreate()
         view.user = self.user
         view.object = None
         view.request = mock.Mock(user=self.user, GET={'se_schedule': schedule.pk})
-        formset = view.get_context_data()['rtsqa_formset']
-        assert formset[0].initial['unit_test_collection'] == utc1
-        assert formset[1].initial['unit_test_collection'] == utc2
+        with CaptureQueriesContext(connection) as captured:
+            formset = view.get_context_data()['rtsqa_formset']
+
+        utc_selects = [
+            q['sql'] for q in captured.captured_queries
+            if 'qa_unittestcollection' in q['sql'].lower() and q['sql'].lstrip().upper().startswith('SELECT')
+        ]
+        assert utc_selects, 'Expected SELECT queries against qa_unittestcollection'
+        for sql in utc_selects:
+            assert 'ORDER BY' in sql.upper(), f'Unordered UnitTestCollection query: {sql}'
+
+        assert [formset[i].initial['unit_test_collection'] for i in range(4)] == [
+            utc1,
+            utc2,
+            utc_cycle1,
+            utc_cycle2,
+        ]
 
 
 class TestEditServiceEvent(TestCase):
